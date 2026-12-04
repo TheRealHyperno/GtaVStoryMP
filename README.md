@@ -351,6 +351,12 @@ require the manual checklist above.
   protagonist is enough to identify a player; online-style custom freemode
   characters would still arrive as the base freemode model.
 - No chat, server browser, accounts, authentication or persistence.
+- **Death and respawn are entirely vanilla and per-player.** The mod never
+  touches respawn logic: you get the normal WASTED screen, hospital or
+  safehouse respawn, money penalty and mission checkpoint restart on your own
+  machine. Everybody else simply sees your proxy die and then teleport to
+  wherever you came back - there is no shared death cinematic, and a
+  mission-checkpoint restart looks like a teleport too.
 
 ## Troubleshooting
 

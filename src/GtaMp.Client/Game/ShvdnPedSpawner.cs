@@ -388,6 +388,20 @@ namespace GtaMp.Client.Game
 
                         _dead = true;
                         _ped.Health = 0;
+
+                        // Let the body fall over rather than dying stiff, and pin it in
+                        // place: proxies have no collision, so a corpse would otherwise
+                        // sink straight through the ground and vanish.
+                        try
+                        {
+                            Function.Call(Hash.SET_PED_CAN_RAGDOLL, _ped, true);
+                            Function.Call(Hash.FREEZE_ENTITY_POSITION, _ped, true);
+                        }
+                        catch
+                        {
+                            // Cosmetic only.
+                        }
+
                         _ped.Kill();
                         return;
                     }
@@ -399,8 +413,23 @@ namespace GtaMp.Client.Game
 
                     _dead = false;
                     _ped.Resurrect();
-                    _ped.Health = state.Health;
-                    _ped.MaxHealth = 200;
+
+                    // Back to the hit-measurement reservoir; the sender's health byte is
+                    // only ever used for the dead/alive decision, never for the proxy's
+                    // own value, so the next hit measures cleanly.
+                    _ped.MaxHealth = ReservoirHealth;
+                    _ped.Health = ReservoirHealth;
+
+                    try
+                    {
+                        Function.Call(Hash.FREEZE_ENTITY_POSITION, _ped, false);
+                        Function.Call(Hash.SET_PED_CAN_RAGDOLL, _ped, false);
+                    }
+                    catch
+                    {
+                        // Cosmetic only.
+                    }
+
                     _ped.Position = ToGta(state.Position);
                     _ped.Heading = state.Heading;
                 }
