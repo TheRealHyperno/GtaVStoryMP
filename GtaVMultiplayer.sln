@@ -1,0 +1,66 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{54292030-424F-4C89-AA62-6C5202737B3F}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GtaMp.Shared", "src\GtaMp.Shared\GtaMp.Shared.csproj", "{DBB55D92-BFF8-4D25-BB2C-60F0F0FD3DB5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GtaMp.Server", "src\GtaMp.Server\GtaMp.Server.csproj", "{F8AB6CC5-8B9C-4B44-9341-4B8B38DACE5B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GtaMp.Client", "src\GtaMp.Client\GtaMp.Client.csproj", "{EEBEA0D2-68AD-4079-BD95-D923760ED752}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GtaMp.HeadlessClient", "src\GtaMp.HeadlessClient\GtaMp.HeadlessClient.csproj", "{3EAF5759-7631-4A18-84CA-4D8BF08DE772}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{3E7B1275-D7D4-4ECB-BE11-EBC52237A87C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GtaMp.Tests", "tests\GtaMp.Tests\GtaMp.Tests.csproj", "{7FAEC51E-9B45-4E34-9A86-2F6C6143DBD1}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{CA63AEEF-73BC-4C6E-A89A-6CC6AEA3C93D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GtaMp.TestRunner", "tools\GtaMp.TestRunner\GtaMp.TestRunner.csproj", "{6C139746-5405-470B-84A3-8F43B9939C0D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{DBB55D92-BFF8-4D25-BB2C-60F0F0FD3DB5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DBB55D92-BFF8-4D25-BB2C-60F0F0FD3DB5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DBB55D92-BFF8-4D25-BB2C-60F0F0FD3DB5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DBB55D92-BFF8-4D25-BB2C-60F0F0FD3DB5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F8AB6CC5-8B9C-4B44-9341-4B8B38DACE5B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F8AB6CC5-8B9C-4B44-9341-4B8B38DACE5B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F8AB6CC5-8B9C-4B44-9341-4B8B38DACE5B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F8AB6CC5-8B9C-4B44-9341-4B8B38DACE5B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EEBEA0D2-68AD-4079-BD95-D923760ED752}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EEBEA0D2-68AD-4079-BD95-D923760ED752}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EEBEA0D2-68AD-4079-BD95-D923760ED752}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EEBEA0D2-68AD-4079-BD95-D923760ED752}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3EAF5759-7631-4A18-84CA-4D8BF08DE772}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3EAF5759-7631-4A18-84CA-4D8BF08DE772}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3EAF5759-7631-4A18-84CA-4D8BF08DE772}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3EAF5759-7631-4A18-84CA-4D8BF08DE772}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7FAEC51E-9B45-4E34-9A86-2F6C6143DBD1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7FAEC51E-9B45-4E34-9A86-2F6C6143DBD1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7FAEC51E-9B45-4E34-9A86-2F6C6143DBD1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7FAEC51E-9B45-4E34-9A86-2F6C6143DBD1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6C139746-5405-470B-84A3-8F43B9939C0D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6C139746-5405-470B-84A3-8F43B9939C0D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6C139746-5405-470B-84A3-8F43B9939C0D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6C139746-5405-470B-84A3-8F43B9939C0D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{DBB55D92-BFF8-4D25-BB2C-60F0F0FD3DB5} = {54292030-424F-4C89-AA62-6C5202737B3F}
+		{F8AB6CC5-8B9C-4B44-9341-4B8B38DACE5B} = {54292030-424F-4C89-AA62-6C5202737B3F}
+		{EEBEA0D2-68AD-4079-BD95-D923760ED752} = {54292030-424F-4C89-AA62-6C5202737B3F}
+		{3EAF5759-7631-4A18-84CA-4D8BF08DE772} = {54292030-424F-4C89-AA62-6C5202737B3F}
+		{7FAEC51E-9B45-4E34-9A86-2F6C6143DBD1} = {3E7B1275-D7D4-4ECB-BE11-EBC52237A87C}
+		{6C139746-5405-470B-84A3-8F43B9939C0D} = {CA63AEEF-73BC-4C6E-A89A-6CC6AEA3C93D}
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,90 @@
+name: build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, test and package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore GtaVMultiplayer.sln
+
+      - name: Build
+        run: dotnet build GtaVMultiplayer.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/GtaMp.Tests/GtaMp.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: End-to-end smoke test
+        env:
+          PORT: 27115
+          SECONDS_TO_RUN: 6
+        run: ./tools/run-local-smoke-test.sh --no-build
+
+      - name: Stage client DLL
+        run: |
+          mkdir -p artifacts/client
+          cp src/GtaMp.Client/bin/Release/net48/GtaMp.Client.dll artifacts/client/
+          cp src/GtaMp.Client/GtaMpClient.ini artifacts/client/
+          ls -la artifacts/client
+
+      - name: Publish server binaries
+        run: |
+          for rid in linux-arm64 linux-x64 win-x64; do
+            dotnet publish src/GtaMp.Server/GtaMp.Server.csproj \
+              -c Release \
+              -r "$rid" \
+              --self-contained true \
+              -p:PublishSingleFile=true \
+              -p:IncludeNativeLibrariesForSelfExtract=true \
+              -o "artifacts/server-$rid"
+          done
+
+      - name: Upload client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GtaMp.Client
+          path: artifacts/client
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload linux-arm64 server
+        uses: actions/upload-artifact@v4
+        with:
+          name: GtaMp.Server-linux-arm64
+          path: artifacts/server-linux-arm64
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload linux-x64 server
+        uses: actions/upload-artifact@v4
+        with:
+          name: GtaMp.Server-linux-x64
+          path: artifacts/server-linux-x64
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload win-x64 server
+        uses: actions/upload-artifact@v4
+        with:
+          name: GtaMp.Server-win-x64
+          path: artifacts/server-win-x64
+          if-no-files-found: error
+          retention-days: 14

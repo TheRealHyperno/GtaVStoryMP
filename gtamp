@@ -1,0 +1,1696 @@
+#!/usr/bin/env bash
+# gtamp - one-shot installer + launcher helper for GTA V Story Mode Multiplayer
+# (Milestone 1). Handles ScriptHookV, ScriptHookVDotNet Enhanced, the mod
+# client, Steam/Proton launch options, Tailscale and the UDP server.
+#
+# Story mode only. Never launch GTA Online with this installed.
+
+set -Eeuo pipefail
+
+VERSION="1.0.0"
+PKG_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+STATE_DIR="${GTAMP_STATE_DIR:-$HOME/.local/share/gtamp}"
+CACHE_DIR="$STATE_DIR/cache"
+BACKUP_ROOT="$STATE_DIR/backups"
+TOOLS_DIR="$STATE_DIR/tools"
+PTR_VENV="$TOOLS_DIR/protontricks-venv"
+PTR_BIN="$PTR_VENV/bin/protontricks"
+WINETRICKS_BIN="$TOOLS_DIR/winetricks"
+UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"
+
+SHV_PAGE="https://www.dev-c.com/gtav/scripthookv/"
+SHVDN_REPO="Chiheb-Bacha/ScriptHookVDotNetEnhanced"
+
+GAME_KIND=""
+GAME_DIR=""
+EXE=""
+APPID=""
+STEAM_ROOT=""
+SERVER_DIR=""
+SERVER_BIN=""
+SHV_URL=""
+SHV_LEGACY=""
+SHV_ENHANCED=""
+SHVDN_TAG=""
+SHVDN_URL=""
+TS_IP=""
+TS_DNS=""
+NAME="${GTAMP_NAME:-}"
+ASSUME_YES=0
+DO_TAILSCALE=1
+DO_FIREWALL=1
+DO_STEAM=1
+DO_PROTON=1
+FORCE=0
+I_KNOW=0
+WITH_TRAINER=0
+REBUILD_PREFIX=0
+GAME_OVERRIDE=""
+BACKUP_DIR=""
+
+if [ -t 1 ]; then
+  C_RED=$'\e[31m'; C_GRN=$'\e[32m'; C_YLW=$'\e[33m'; C_BLU=$'\e[34m'; C_DIM=$'\e[2m'; C_RST=$'\e[0m'
+else
+  C_RED=""; C_GRN=""; C_YLW=""; C_BLU=""; C_DIM=""; C_RST=""
+fi
+
+log()  { printf '%s==>%s %s\n' "$C_BLU" "$C_RST" "$*"; }
+ok()   { printf '  %sok%s %s\n' "$C_GRN" "$C_RST" "$*"; }
+skip() { printf '  %s--%s %s\n' "$C_DIM" "$C_RST" "$*"; }
+warn() { printf '%s!!%s %s\n' "$C_YLW" "$C_RST" "$*" >&2; }
+die()  { printf '%serror:%s %s\n' "$C_RED" "$C_RST" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+gtamp $VERSION - GTA V Story Mode Multiplayer helper
+
+Usage:
+  ./gtamp                       interactive menu
+  ./gtamp setup                 install/update everything (safe to re-run)
+  ./gtamp host                  start the server + Tailscale, print share address
+  ./gtamp join <ip-or-name>     point the client at a host
+  ./gtamp status                show versions, Tailscale, server state
+  ./gtamp check                 check for a compatible ScriptHookV/SHVDN
+  ./gtamp update                re-install ScriptHookV/SHVDN/client
+  ./gtamp proton                install real .NET 4.8 + VC++ into the Proton prefix
+                                (add --rebuild-prefix if the prefix is corrupted)
+  ./gtamp remove-shv            remove ScriptHookV/SHVDN (backup first)
+  ./gtamp steam                 (re)write the Steam/Proton launch options
+  ./gtamp stop                  stop the local server
+
+Options:
+  -n, --name NAME        player name (default: \$USER on first install)
+  --game enhanced|legacy force which GTA V edition to use
+  --game-dir DIR         override the game directory (testing)
+  --no-tailscale         do not install/start Tailscale
+  --no-firewall          do not open UDP 27015
+  --no-steam             do not touch Steam launch options
+  --no-proton            do not install .NET/VC++ into the Proton prefix
+  --with-trainer         also install ScriptHookV's NativeTrainer.asi
+  --force                install ScriptHookV even if the game build is unsupported
+  --rebuild-prefix       throw the Proton prefix away and rebuild it from scratch
+                         (needed when earlier .NET attempts corrupted it; keeps
+                         Rockstar saves, settings and login)
+  --i-know-what-im-doing install the newest ScriptHookV no matter what
+                         (alias for --force; may stop GTA V from launching)
+  -y, --yes              assume yes for install prompts
+  -h, --help             show this help
+
+Notes:
+  * The mod is for STORY MODE only. Never use it in GTA Online.
+  * ScriptHookV is version-locked. If your game updated past the build it
+    supports, this tool installs everything else and leaves the game
+    launchable; run './gtamp update' after ScriptHookV catches up.
+EOF
+}
+
+need_cmd() { command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"; }
+
+run_privileged() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+
+ts() {
+  if [ "$(id -u)" -eq 0 ]; then
+    tailscale "$@"
+  elif tailscale status >/dev/null 2>&1; then
+    # The local daemon is reachable without root; avoid a pointless sudo prompt.
+    tailscale "$@"
+  else
+    sudo tailscale "$@"
+  fi
+}
+
+# ---------------------------------------------------------------- discovery
+
+find_steam_root() {
+  [ -n "$STEAM_ROOT" ] && return 0
+  local d
+  for d in "$HOME/.local/share/Steam" "$HOME/.steam/steam" "$HOME/.steam/root"; do
+    if [ -d "$d/steamapps" ]; then
+      STEAM_ROOT="$(readlink -f "$d")"
+      return 0
+    fi
+  done
+  return 1
+}
+
+detect_game() {
+  if [ -n "${GTAMP_GAME_DIR:-}" ]; then
+    [ -d "$GTAMP_GAME_DIR" ] || die "Game directory not found: $GTAMP_GAME_DIR"
+    GAME_DIR="$(readlink -f "$GTAMP_GAME_DIR")"
+    if [ -f "$GAME_DIR/GTA5_Enhanced.exe" ]; then
+      GAME_KIND=enhanced; EXE=GTA5_Enhanced.exe; APPID=3240220
+    elif [ -f "$GAME_DIR/GTA5.exe" ]; then
+      GAME_KIND=legacy; EXE=GTA5.exe; APPID=271590
+    else
+      die "No GTA5.exe or GTA5_Enhanced.exe in $GAME_DIR"
+    fi
+    return 0
+  fi
+
+  find_steam_root || die "Could not find a Steam library. Pass --game-dir."
+  local enhanced="$STEAM_ROOT/steamapps/common/Grand Theft Auto V Enhanced"
+  local legacy="$STEAM_ROOT/steamapps/common/Grand Theft Auto V"
+
+  case "$GAME_OVERRIDE" in
+    enhanced)
+      [ -f "$enhanced/GTA5_Enhanced.exe" ] || die "GTA V Enhanced not found at $enhanced"
+      GAME_KIND=enhanced; GAME_DIR="$enhanced"; EXE=GTA5_Enhanced.exe; APPID=3240220 ;;
+    legacy)
+      [ -f "$legacy/GTA5.exe" ] || die "GTA V Legacy not found at $legacy"
+      GAME_KIND=legacy; GAME_DIR="$legacy"; EXE=GTA5.exe; APPID=271590 ;;
+    "")
+      if [ -f "$enhanced/GTA5_Enhanced.exe" ]; then
+        GAME_KIND=enhanced; GAME_DIR="$enhanced"; EXE=GTA5_Enhanced.exe; APPID=3240220
+      elif [ -f "$legacy/GTA5.exe" ]; then
+        GAME_KIND=legacy; GAME_DIR="$legacy"; EXE=GTA5.exe; APPID=271590
+      else
+        die "GTA V not found in $STEAM_ROOT. Pass --game-dir."
+      fi ;;
+    *) die "--game must be enhanced or legacy" ;;
+  esac
+}
+
+game_version() {
+  local exe="$GAME_DIR/$EXE"
+  [ -f "$exe" ] || return 1
+  command -v strings >/dev/null 2>&1 || return 1
+  strings -el "$exe" 2>/dev/null | awk '/^FileVersion$/{getline; gsub(/[^0-9.]/,""); if ($0 != "") { print; exit }}'
+}
+
+norm_version() { printf '%s' "${1#1.0.}"; }
+
+game_version_norm() {
+  local v
+  v="$(game_version || true)"
+  [ -n "$v" ] && norm_version "$v"
+}
+
+server_port() {
+  local ini="$SERVER_DIR/server.ini" p=""
+  [ -f "$ini" ] && p="$(sed -n 's/^[[:space:]]*Port[[:space:]]*=[[:space:]]*//p' "$ini" | head -1 | tr -d '\r')"
+  printf '%s' "${p:-27015}"
+}
+
+lan_ip() {
+  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}'
+}
+
+setup_server_paths() {
+  case "$(uname -m)" in
+    x86_64|amd64) SERVER_DIR="$PKG_DIR/server-linux-x64" ;;
+    aarch64|arm64) SERVER_DIR="$PKG_DIR/server-linux-arm64" ;;
+    *) die "Unsupported CPU architecture: $(uname -m)" ;;
+  esac
+  SERVER_BIN="$SERVER_DIR/GtaMp.Server"
+}
+
+# ---------------------------------------------------------------- downloads
+
+fetch() {
+  local url="$1" out="$2" referer="${3:-}"
+  local args=(-fsSL --retry 3 --retry-delay 2 --connect-timeout 20 -A "$UA")
+  [ -n "$referer" ] && args+=(-e "$referer")
+  curl "${args[@]}" -o "$out" "$url"
+}
+
+shv_info() {
+  local html rel base
+  html="$(curl -fsSL --max-time 30 -A "$UA" "$SHV_PAGE")" || return 1
+  rel="$(printf '%s' "$html" | grep -o '/files/ScriptHookV_[0-9][0-9._]*\.zip' | head -1)"
+  [ -n "$rel" ] || return 1
+  SHV_URL="https://www.dev-c.com$rel"
+  base="${rel##*/}"; base="${base%.zip}"; base="${base#ScriptHookV_}"
+  if [[ "$base" == *_* ]]; then
+    SHV_LEGACY="${base%%_*}"
+    SHV_ENHANCED="${base#*_}"
+  else
+    SHV_LEGACY="$base"
+    SHV_ENHANCED=""
+  fi
+}
+
+shvdn_info() {
+  local json
+  json="$(curl -fsSL --max-time 30 -A "$UA" "https://api.github.com/repos/$SHVDN_REPO/releases/latest")" || return 1
+  SHVDN_TAG="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)"
+  SHVDN_URL="$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["browser_download_url"] for a in d.get("assets",[]) if a["name"].lower().endswith(".zip")), ""))' 2>/dev/null || true)"
+  [ -n "$SHVDN_URL" ] || return 1
+}
+
+shv_supported_for_game() {
+  case "$GAME_KIND" in
+    enhanced) printf '%s' "$SHV_ENHANCED" ;;
+    legacy)   printf '%s' "$SHV_LEGACY" ;;
+  esac
+}
+
+shv_compatible() {
+  local sup gv
+  sup="$(shv_supported_for_game)"
+  gv="$(game_version_norm)"
+  [ -n "$sup" ] && [ -n "$gv" ] && [ "$sup" = "$gv" ]
+}
+
+# ---------------------------------------------------------------- install
+
+backup_file() {
+  local f="$1" rel
+  [ -f "$f" ] || return 0
+  [ -n "$BACKUP_DIR" ] || BACKUP_DIR="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)"
+  rel="${f#"$GAME_DIR"/}"
+  mkdir -p "$BACKUP_DIR/$(dirname "$rel")"
+  cp -p "$f" "$BACKUP_DIR/$rel"
+}
+
+copy_file() {
+  local src="$1" dst="$2"
+  backup_file "$dst"
+  install -D -m 0644 "$src" "$dst"
+}
+
+install_if_missing() {
+  local src="$1" dst="$2"
+  if [ -f "$dst" ]; then
+    skip "kept existing $(basename "$dst")"
+  else
+    install -D -m 0644 "$src" "$dst"
+    ok "$(basename "$dst")"
+  fi
+}
+
+# The game reads its config from next to the SHADOW-COPIED assembly, not from
+# scripts/.  SHVDN copies script assemblies into the .NET Fusion download cache
+# (AppData/Local/assembly/dl3/...), and the client derives its base directory
+# from Assembly.Location - so an INI written only to scripts/ is ignored, and
+# './gtamp join' would silently do nothing.  Write every copy we can find.
+client_ini_paths() {
+  printf '%s\n' "$GAME_DIR/scripts/GtaMpClient.ini"
+  local cache
+  cache="$STEAM_ROOT/steamapps/compatdata/$APPID/pfx/drive_c/users/steamuser/AppData/Local/assembly/dl3"
+  [ -d "$cache" ] && find "$cache" -name GtaMpClient.ini -print 2>/dev/null
+  return 0
+}
+
+set_client_ini() {
+  local key="$1" value="$2" f
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    set_ini "$f" "$key" "$value"
+  done < <(client_ini_paths)
+}
+
+set_ini() {
+  local file="$1" key="$2" val="$3" tmp
+  [ -f "$file" ] || touch "$file"
+  tmp="$(mktemp)"
+  awk -v k="$key" -v v="$val" '
+    BEGIN { done = 0 }
+    $0 ~ "^[[:space:]]*" k "[[:space:]]*=" { print k "=" v; done = 1; next }
+    { print }
+    END { if (!done) print k "=" v }
+  ' "$file" > "$tmp"
+  cat "$tmp" > "$file"
+  rm -f "$tmp"
+}
+
+ensure_game_closed() {
+  if ps -eo comm= 2>/dev/null | grep -qE '^GTA5(\.exe|_Enhanced)'; then
+    die "GTA V is running. Close it first, then re-run."
+  fi
+}
+
+install_shv() {
+  local zip="$CACHE_DIR/ScriptHookV.zip" dir="$CACHE_DIR/ScriptHookV" f base
+  log "Installing ScriptHookV ($SHV_LEGACY / ${SHV_ENHANCED:-n/a})"
+  mkdir -p "$CACHE_DIR"
+  fetch "$SHV_URL" "$zip" "$SHV_PAGE" || die "Could not download ScriptHookV"
+  unzip -tq "$zip" >/dev/null 2>&1 || die "Downloaded ScriptHookV is not a valid zip"
+  rm -rf "$dir"; mkdir -p "$dir"
+  unzip -qo "$zip" -d "$dir"
+  [ -d "$dir/bin" ] || die "Unexpected ScriptHookV zip layout"
+  [ -f "$GAME_DIR/dsound.dll" ] && warn "Old dsound.dll ASI loader found; remove it if mods do not load."
+  for f in "$dir"/bin/*; do
+    base="$(basename "$f")"
+    [ "$base" = "NativeTrainer.asi" ] && [ "$WITH_TRAINER" -eq 0 ] && continue
+    copy_file "$f" "$GAME_DIR/$base"
+    ok "$base"
+  done
+}
+
+disable_shv() {
+  local files=(ScriptHookV.dll dinput8.dll xinput1_4.dll args.txt
+               ScriptHookVDotNet.asi ScriptHookVDotNet2.dll ScriptHookVDotNet3.dll MinHook.x64.dll)
+  local f moved=0
+  for f in "${files[@]}"; do
+    if [ -f "$GAME_DIR/$f" ]; then
+      backup_file "$GAME_DIR/$f"
+      rm -f "$GAME_DIR/$f"
+      moved=1
+    fi
+  done
+  if [ "$moved" -eq 1 ]; then
+    warn "Moved the old ScriptHookV/SHVDN files into $BACKUP_DIR so GTA V still launches."
+  fi
+}
+
+install_shvdn() {
+  local zip="$CACHE_DIR/ScriptHookVDotNet.zip" dir="$CACHE_DIR/ScriptHookVDotNet" base
+  log "Installing ScriptHookVDotNet Enhanced $SHVDN_TAG"
+  mkdir -p "$CACHE_DIR"
+  fetch "$SHVDN_URL" "$zip" || die "Could not download ScriptHookVDotNet"
+  unzip -tq "$zip" >/dev/null 2>&1 || die "Downloaded ScriptHookVDotNet is not a valid zip"
+  rm -rf "$dir"; mkdir -p "$dir"
+  unzip -qo "$zip" -d "$dir"
+  for base in ScriptHookVDotNet.asi ScriptHookVDotNet2.dll ScriptHookVDotNet3.dll MinHook.x64.dll; do
+    [ -f "$dir/$base" ] || die "ScriptHookVDotNet zip is missing $base"
+    copy_file "$dir/$base" "$GAME_DIR/$base"
+    ok "$base"
+  done
+  install_if_missing "$dir/ScriptHookVDotNet.ini" "$GAME_DIR/ScriptHookVDotNet.ini"
+}
+
+# GtaMp.Client.dll embeds its dependencies with Costura.Fody. SHVDN reflects
+# over the script assembly before any of its code runs, so Costura's assembly
+# resolver is not installed yet and the type scan dies with
+# "Could not load file or assembly 'GtaMp.Shared'". Ship the real DLLs next to
+# the client instead of relying on the embedder.
+#
+# The dependency list is read out of the DLL's own Costura manifest, so this
+# keeps working when the client is rebuilt and the embedded hashes change.
+client_dependencies() {
+  local out="$1"
+  python3 - "$PKG_DIR/client/GtaMp.Client.dll" "$out" <<'PY' 2>/dev/null
+import hashlib, os, re, struct, sys, zlib
+
+with open(sys.argv[1], "rb") as fh:
+    data = fh.read()
+
+# Costura writes one "name|version|fullname|filename|sha1|size" line per
+# dependency, plus "costura.costura.dll.compressed" for its own loader.
+entries = {}
+for match in re.finditer(rb"costura\.[a-z0-9_.]+\.compressed\|([^\r\n]{1,400})", data):
+    # group(1) starts after "name|", so fields are: version|fullname|filename|sha1|size
+    parts = match.group(1).split(b"|")
+    if len(parts) < 5:
+        continue
+    filename = parts[2].decode("ascii", "replace").strip()
+    sha1 = parts[3].decode("ascii", "replace").strip().upper()
+    if filename and re.fullmatch(r"[0-9A-F]{40}", sha1):
+        entries[sha1] = filename
+
+
+def rva_to_offset(rva, sections):
+    for vsize, vaddr, rsize, raddr in sections:
+        if vaddr <= rva < vaddr + max(vsize, rsize):
+            return raddr + (rva - vaddr)
+    raise ValueError("rva out of range")
+
+
+pe = struct.unpack_from("<I", data, 0x3C)[0]
+nsec = struct.unpack_from("<H", data, pe + 6)[0]
+opt_size = struct.unpack_from("<H", data, pe + 20)[0]
+opt = pe + 24
+magic = struct.unpack_from("<H", data, opt)[0]
+ddir = opt + (112 if magic == 0x20B else 96)
+
+sections = []
+sec = opt + opt_size
+for i in range(nsec):
+    b = sec + 40 * i
+    sections.append((
+        struct.unpack_from("<I", data, b + 8)[0],
+        struct.unpack_from("<I", data, b + 12)[0],
+        struct.unpack_from("<I", data, b + 16)[0],
+        struct.unpack_from("<I", data, b + 20)[0],
+    ))
+
+cli = rva_to_offset(struct.unpack_from("<I", data, ddir + 14 * 8)[0], sections)
+res_rva, res_size = struct.unpack_from("<II", data, cli + 24)
+off = rva_to_offset(res_rva, sections)
+blob = data[off:off + res_size]
+
+written = []
+pos = 0
+while pos + 4 <= len(blob):
+    size = struct.unpack_from("<I", blob, pos)[0]
+    raw = blob[pos + 4:pos + 4 + size]
+    pos += 4 + size
+    if not raw:
+        break
+    try:
+        out = zlib.decompress(raw, -15)
+    except zlib.error:
+        continue
+    if out[:2] != b"MZ":
+        continue
+    sha1 = hashlib.sha1(out).hexdigest().upper()
+    filename = entries.get(sha1)
+    if filename is None or filename == "Costura.dll":
+        continue
+    with open(os.path.join(sys.argv[2], filename), "wb") as fh:
+        fh.write(out)
+    written.append(filename)
+
+if not written:
+    sys.stderr.write("no costura dependencies found\n")
+    sys.exit(1)
+PY
+}
+
+install_client() {
+  local ini="$GAME_DIR/scripts/GtaMpClient.ini" existed=0
+  log "Installing GtaMp client into scripts/"
+  mkdir -p "$GAME_DIR/scripts"
+  [ -f "$ini" ] && existed=1
+  copy_file "$PKG_DIR/client/GtaMp.Client.dll" "$GAME_DIR/scripts/GtaMp.Client.dll"
+  ok "GtaMp.Client.dll"
+  if client_dependencies "$GAME_DIR/scripts"; then
+    ok "GtaMp.Shared.dll + LiteNetLib.dll (extracted from the client)"
+  else
+    warn "Could not extract the client's embedded dependencies; the client may not load."
+  fi
+  install_if_missing "$PKG_DIR/client/GtaMpClient.ini" "$ini"
+  if [ "$existed" -eq 0 ]; then
+    set_ini "$ini" PlayerName "${NAME:-${USER:-Player}}"
+  fi
+  if [ -n "$NAME" ]; then
+    set_ini "$ini" PlayerName "$NAME"
+  fi
+}
+
+ensure_client() {
+  if [ ! -f "$GAME_DIR/scripts/GtaMp.Client.dll" ] || [ ! -f "$GAME_DIR/scripts/GtaMpClient.ini" ]; then
+    install_client
+  fi
+}
+
+mod_active() {
+  [ -f "$GAME_DIR/ScriptHookV.dll" ] && [ -f "$GAME_DIR/ScriptHookVDotNet3.dll" ] && [ -f "$GAME_DIR/scripts/GtaMp.Client.dll" ]
+}
+
+warn_if_mod_inactive() {
+  if ! mod_active; then
+    warn "The mod is not active on this install (ScriptHookV/SHVDN missing or build mismatch)."
+    warn "The server will run, but players will not see each other until './gtamp update' succeeds."
+  fi
+}
+
+write_marker() {
+  local installed="${1:-no}"
+  cat > "$GAME_DIR/.gtamp-installed" <<EOF
+SHV_INSTALLED=$installed
+SHV_LEGACY=$SHV_LEGACY
+SHV_ENHANCED=$SHV_ENHANCED
+SHVDN_TAG=$SHVDN_TAG
+GAME_VERSION=$(game_version || true)
+UPDATED_AT=$(date -Is)
+EOF
+}
+
+marker_value() {
+  local key="$1" file="$GAME_DIR/.gtamp-installed"
+  [ -f "$file" ] || return 0
+  sed -n "s/^$key=//p" "$file" | head -1
+}
+
+shv_runtime_ok() {
+  local log="$GAME_DIR/ScriptHookV.log" dll="$GAME_DIR/ScriptHookV.dll"
+  [ -f "$log" ] && [ -f "$dll" ] || return 1
+  # A log from before the current DLL was installed proves nothing.
+  [ "$log" -nt "$dll" ] || return 1
+  grep -q 'INIT: Success' "$log"
+}
+
+shv_runtime_build() {
+  local log="$GAME_DIR/ScriptHookV.log"
+  [ -f "$log" ] || return 0
+  sed -n 's/.*INIT: Success, game version is //p' "$log" | tail -1
+}
+
+print_compat() {
+  local gv sup
+  gv="$(game_version || true)"
+  sup="$(shv_supported_for_game)"
+  if [ -z "$gv" ]; then
+    warn "Could not read the game build (missing 'strings'?)."
+    return 0
+  fi
+  if shv_runtime_ok; then
+    ok "ScriptHookV already loads for this install ($(shv_runtime_build || echo ok))."
+    return 0
+  fi
+  if [ -z "$sup" ]; then
+    warn "This ScriptHookV release does not advertise an Enhanced build."
+  elif [ "$(norm_version "$gv")" = "$sup" ]; then
+    ok "ScriptHookV supports your build ($gv)."
+    return 0
+  else
+    warn "ScriptHookV supports $sup, but your game is $gv."
+    if [ "$I_KNOW" -eq 1 ]; then
+      warn "Continuing anyway because --i-know-what-im-doing was given."
+    else
+      warn "The mod cannot load until ScriptHookV is updated for your build."
+      warn "Skipping ScriptHookV/SHVDN so the game still launches."
+      warn "Run './gtamp update' after dev-c.com publishes a matching build."
+    fi
+    return 1
+  fi
+}
+
+warn_iknow() {
+  if [ "$I_KNOW" -eq 1 ]; then
+    warn "I-know-what-im-doing: installing the newest ScriptHookV even if it does not support this build."
+    warn "If GTA V refuses to launch, delete ScriptHookV.dll/dinput8.dll/xinput1_4.dll"
+    warn "from the game folder, or restore the previous files from $BACKUP_ROOT."
+  fi
+}
+
+PROTON_PREFIX=""
+PROTON_DOTNET=""
+PROTON_VC=""
+PROTON_OK=0
+PROTON_TOOL=""
+PROTON_TOOL_DIR=""
+
+# Wine Mono advertises itself as .NET 4.x in the registry, but SHVDN crashes on
+# it. The only reliable signal is the actual mscorlib.dll in the prefix.
+proton_mscorlib() {
+  local pfx="$1" f
+  for f in \
+    "$pfx/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll" \
+    "$pfx/drive_c/windows/Microsoft.NET/Framework/v4.0.30319/mscorlib.dll"; do
+    if [ -f "$f" ]; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+
+proton_dotnet_kind() {
+  local pfx="$1" msc size
+  msc="$(proton_mscorlib "$pfx" || true)"
+  [ -n "$msc" ] || { printf 'missing'; return 0; }
+  if command -v strings >/dev/null 2>&1; then
+    if strings -el "$msc" 2>/dev/null | grep -qi 'Mono development team'; then
+      printf 'mono'; return 0
+    fi
+    if strings -a "$msc" 2>/dev/null | grep -qi 'Mono development team'; then
+      printf 'mono'; return 0
+    fi
+  fi
+  # Wine Mono's mscorlib is ~752 KB; the real .NET Framework 4.x one is >1 MB.
+  size="$(stat -c %s "$msc" 2>/dev/null || echo 0)"
+  if [ "$size" -ge 900000 ]; then printf 'real'; else printf 'mono'; fi
+}
+
+proton_check() {
+  local pfx reg rel_hex rel_dec kind f missing=()
+  PROTON_PREFIX=""
+  PROTON_DOTNET=""
+  PROTON_VC=""
+  PROTON_OK=0
+
+  if [ -z "$STEAM_ROOT" ]; then
+    PROTON_DOTNET="no Steam library"
+    PROTON_VC="no Steam library"
+    return 1
+  fi
+
+  pfx="$STEAM_ROOT/steamapps/compatdata/$APPID/pfx"
+  PROTON_PREFIX="$pfx"
+  if [ ! -d "$pfx" ]; then
+    PROTON_DOTNET="prefix missing"
+    PROTON_VC="prefix missing"
+    if [ "${PROTON_VERBOSE:-0}" -eq 1 ]; then
+      warn "Proton prefix not found: $pfx"
+      warn "Launch GTA V through Steam once to create it, then re-run."
+    fi
+    return 1
+  fi
+
+  kind="$(proton_dotnet_kind "$pfx")"
+  reg="$pfx/system.reg"
+  rel_hex=""
+  rel_dec=""
+  if [ -f "$reg" ]; then
+    rel_hex="$(grep -a -A6 'NDP\\\\v4\\\\Full\]' "$reg" | sed -n 's/^"Release"=dword:\([0-9a-fA-F]*\).*/\1/p' | head -1)"
+    [ -n "$rel_hex" ] && rel_dec=$((16#$rel_hex))
+  fi
+
+  case "$kind" in
+    mono)
+      PROTON_DOTNET="Wine Mono (not real .NET 4.8)"
+      ;;
+    real)
+      if [ -n "$rel_dec" ] && [ "$rel_dec" -ge 528040 ]; then
+        PROTON_DOTNET=".NET Framework 4.8+ (real, $rel_dec)"
+      else
+        PROTON_DOTNET=".NET Framework 4.x (real)"
+      fi
+      ;;
+    missing)
+      PROTON_DOTNET=".NET Framework missing"
+      ;;
+    *)
+      PROTON_DOTNET=".NET version unknown"
+      ;;
+  esac
+
+  for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+    [ -f "$pfx/drive_c/windows/system32/$f" ] || missing+=("$f")
+  done
+  if [ "${#missing[@]}" -eq 0 ]; then
+    PROTON_VC="VC++ OK"
+  else
+    PROTON_VC="VC++ missing (${missing[*]})"
+  fi
+
+  if [ "$kind" = "real" ] && [ "$PROTON_VC" = "VC++ OK" ]; then
+    PROTON_OK=1
+  fi
+
+  if [ "${PROTON_VERBOSE:-0}" -eq 1 ]; then
+    ok "prefix: $pfx"
+    if [ "$PROTON_OK" -eq 1 ]; then
+      ok "$PROTON_DOTNET, $PROTON_VC"
+    else
+      warn "$PROTON_DOTNET, $PROTON_VC"
+      warn "SHVDN needs the real .NET Framework 4.8; Wine Mono makes it crash."
+      warn "Fix with: ./gtamp proton   (protontricks $APPID dotnet48 vcrun2019)"
+    fi
+  fi
+}
+
+have_protontricks() {
+  if command -v protontricks >/dev/null 2>&1; then
+    if command -v winetricks >/dev/null 2>&1 || [ -x "$WINETRICKS_BIN" ]; then
+      return 0
+    fi
+  fi
+  if [ -x "$PTR_BIN" ] && [ -x "$WINETRICKS_BIN" ]; then
+    return 0
+  fi
+  command -v flatpak >/dev/null 2>&1 && flatpak info com.github.Matoking.protontricks >/dev/null 2>&1
+}
+
+ensure_local_protontricks() {
+  mkdir -p "$TOOLS_DIR"
+  if [ ! -x "$PTR_BIN" ]; then
+    log "Creating a private protontricks environment (no root needed)"
+    python3 -m venv "$PTR_VENV" || return 1
+    "$PTR_VENV/bin/pip" -q install --disable-pip-version-check protontricks || return 1
+  fi
+  if [ ! -x "$WINETRICKS_BIN" ]; then
+    log "Downloading winetricks"
+    curl -fsSL --retry 3 --connect-timeout 20 -o "$WINETRICKS_BIN.tmp" \
+      https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks || return 1
+    chmod +x "$WINETRICKS_BIN.tmp"
+    mv -f "$WINETRICKS_BIN.tmp" "$WINETRICKS_BIN"
+  fi
+  [ -x "$PTR_BIN" ] && [ -x "$WINETRICKS_BIN" ]
+}
+
+run_protontricks() {
+  local wt="" args=()
+  [ -x "$WINETRICKS_BIN" ] && wt="$WINETRICKS_BIN"
+  if [ -n "$PROTON_TOOL" ]; then
+    export PROTON_VERSION="$PROTON_TOOL"
+    # GE-Proton 9/10 does not have a Steam Runtime until a game has been
+    # launched with it. --no-runtime still uses the correct wine binary.
+    args+=(--no-runtime)
+  fi
+  if command -v protontricks >/dev/null 2>&1; then
+    if [ -n "$wt" ]; then
+      WINETRICKS="$wt" protontricks "${args[@]}" "$@"
+    else
+      protontricks "${args[@]}" "$@"
+    fi
+  elif [ -x "$PTR_BIN" ]; then
+    if [ -n "$wt" ]; then
+      WINETRICKS="$wt" "$PTR_BIN" "${args[@]}" "$@"
+    else
+      "$PTR_BIN" "${args[@]}" "$@"
+    fi
+  elif command -v flatpak >/dev/null 2>&1 && flatpak info com.github.Matoking.protontricks >/dev/null 2>&1; then
+    if [ -n "$PROTON_TOOL" ]; then
+      flatpak run --env=PROTON_VERSION="$PROTON_TOOL" com.github.Matoking.protontricks "${args[@]}" "$@"
+    else
+      flatpak run com.github.Matoking.protontricks "${args[@]}" "$@"
+    fi
+  else
+    return 127
+  fi
+}
+
+install_protontricks() {
+  log "Setting up protontricks"
+  if ensure_local_protontricks; then
+    ok "protontricks ready (user-local)"
+    return 0
+  fi
+  warn "User-local protontricks failed; trying system packages."
+  if command -v dnf >/dev/null 2>&1 && dnf -q info protontricks >/dev/null 2>&1; then
+    run_privileged dnf install -y protontricks && return 0
+  fi
+  if command -v apt-get >/dev/null 2>&1 && apt-cache show protontricks >/dev/null 2>&1; then
+    run_privileged apt-get update -y && run_privileged apt-get install -y protontricks && return 0
+  fi
+  if command -v pacman >/dev/null 2>&1; then
+    run_privileged pacman -S --noconfirm protontricks && return 0
+  fi
+  if command -v flatpak >/dev/null 2>&1; then
+    flatpak install -y flathub com.github.Matoking.protontricks && return 0
+  fi
+  return 1
+}
+
+# Wine 11's MSI cabinet code cannot install the .NET 4.x redistributable
+# (err:msi:extract_cabinet FDICopy failed / netfx_core.mzz). Wine 9/10 can.
+# Keep a GE-Proton 10 install around just for this step; the game itself can
+# keep using Proton Experimental.
+find_proton10() {
+  local root d
+  for root in \
+    "$STEAM_ROOT/compatibilitytools.d" \
+    "$HOME/.steam/root/compatibilitytools.d" \
+    "$HOME/.steam/steam/compatibilitytools.d" \
+    "$HOME/.local/share/Steam/compatibilitytools.d"; do
+    [ -d "$root" ] || continue
+    for d in "$root"/GE-Proton10-* "$root"/GE-Proton9-* "$root"/Proton-9* "$root"/Proton\ 9*; do
+      [ -d "$d" ] || continue
+      if [ -f "$d/proton" ] || [ -x "$d/proton" ]; then
+        PROTON_TOOL="$(basename "$d")"
+        PROTON_TOOL_DIR="$d"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+download_proton10() {
+  local tag="GE-Proton10-34" base="$CACHE_DIR" dest tmp url expected actual
+  dest="$STEAM_ROOT/compatibilitytools.d"
+  mkdir -p "$base" "$dest"
+  tmp="$base/$tag.tar.gz"
+  url="https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$tag/$tag.tar.gz"
+
+  if [ ! -s "$tmp" ] || [ "$(stat -c %s "$tmp" 2>/dev/null || echo 0)" -lt 100000000 ]; then
+    log "Downloading $tag (~500 MB; Wine 11 cannot install .NET 4.x)"
+    fetch "$url" "$tmp" || return 1
+  fi
+
+  if fetch "$url.sha512sum" "$tmp.sha512" 2>/dev/null; then
+    expected="$(awk '{print $1}' "$tmp.sha512" | head -1)"
+    actual="$(sha512sum "$tmp" | awk '{print $1}')"
+    if [ -n "$expected" ] && [ "$expected" != "$actual" ]; then
+      warn "GE-Proton download failed its checksum; deleting it."
+      rm -f "$tmp"
+      return 1
+    fi
+  fi
+
+  log "Extracting $tag"
+  tar -xzf "$tmp" -C "$dest" || return 1
+  PROTON_TOOL="$tag"
+  PROTON_TOOL_DIR="$dest/$tag"
+  [ -d "$PROTON_TOOL_DIR" ]
+}
+
+ensure_proton10() {
+  if find_proton10; then
+    ok "Using $PROTON_TOOL for the .NET installer"
+    return 0
+  fi
+  if [ "$ASSUME_YES" -eq 0 ]; then
+    local ans
+    read -r -p "Download GE-Proton10-34 (~500 MB) to install .NET 4.x? [Y/n] " ans || true
+    case "${ans:-Y}" in
+      [Nn]*) warn "A Wine 9/10 Proton is required for the .NET installer."; return 1 ;;
+    esac
+  fi
+  if download_proton10; then
+    ok "Installed $PROTON_TOOL"
+    return 0
+  fi
+  warn "Could not install GE-Proton10-34 automatically."
+  warn "Download it from https://github.com/GloriousEggroll/proton-ge-custom/releases"
+  return 1
+}
+
+wine_major() {
+  run_protontricks -c 'wine --version' "$APPID" 2>/dev/null \
+    | sed -n 's/^wine-\([0-9][0-9]*\).*/\1/p' | tail -1
+}
+
+# The prefix's system32/syswow64 DLLs are symlinks into whichever Proton
+# created it.  A Wine 9/10 installer run against a Wine 11 prefix keeps
+# loading Wine 11's builtins, so the MSI cabinet extractor still fails.  Point
+# the links at the Wine 9/10 tool for the install and put them back afterwards.
+prefix_proton_files() {
+  local pfx="$1" t
+  [ -n "$pfx" ] || return 1
+  t="$(readlink "$pfx/drive_c/windows/system32/cabinet.dll" 2>/dev/null)" || return 1
+  case "$t" in
+    */files/*) printf '%s\n' "${t%%/files/*}/files" ;;
+    *) return 1 ;;
+  esac
+}
+
+repoint_prefix_dlls() {
+  local target="$1" pfx="$2" d l t rel new changed=0
+  [ -n "$target" ] && [ -d "$target" ] && [ -n "$pfx" ] || return 0
+  for d in system32 syswow64; do
+    [ -d "$pfx/drive_c/windows/$d" ] || continue
+    while IFS= read -r -d '' l; do
+      t="$(readlink "$l" 2>/dev/null)" || continue
+      case "$t" in
+        */files/*)
+          rel="${t#*/files/}"
+          new="$target/$rel"
+          if [ -e "$new" ] && [ "$t" != "$new" ]; then
+            ln -sfn "$new" "$l"
+            changed=$((changed + 1))
+          fi
+          ;;
+      esac
+    done < <(find "$pfx/drive_c/windows/$d" -maxdepth 1 -type l -print0 2>/dev/null)
+  done
+  if [ "$changed" -gt 0 ]; then
+    log "Re-pointed $changed prefix DLL links at $(basename "$(dirname "$target")")"
+  fi
+}
+
+# A truncated download/extract is a common cause of mysterious MSI failures.
+proton_tool_sane() {
+  local d="$1"
+  [ -f "$d/files/lib/wine/x86_64-windows/cabinet.dll" ] &&
+    [ -f "$d/files/lib/wine/x86_64-windows/msi.dll" ] &&
+    [ -f "$d/files/lib/wine/x86_64-windows/dxva2.dll" ]
+}
+
+# ---------------------------------------------------------------- steam
+
+steam_running() {
+  pgrep -x steam >/dev/null 2>&1 && return 0
+  pgrep -f '[s]teamwebhelper' >/dev/null 2>&1 && return 0
+  return 1
+}
+
+find_vdf() {
+  local f
+  [ -n "$STEAM_ROOT" ] || return 1
+  for f in "$STEAM_ROOT"/userdata/*/config/localconfig.vdf; do
+    [ -f "$f" ] || continue
+    if grep -q "\"$APPID\"" "$f"; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+
+steam_launch_options() {
+  log "Configuring Steam/Proton launch options"
+  if [ "$DO_STEAM" -eq 0 ]; then
+    skip "--no-steam"
+    return 0
+  fi
+  if steam_running; then
+    warn "Steam is running; close it and run './gtamp steam'."
+    return 0
+  fi
+  find_steam_root || { warn "Steam not found; skipping launch options."; return 0; }
+  local vdf
+  vdf="$(find_vdf)" || { warn "Could not find localconfig.vdf for app $APPID."; return 0; }
+  cp -p "$vdf" "$vdf.gtamp.bak.$(date +%Y%m%d-%H%M%S)"
+  if python3 - "$vdf" "$APPID" <<'PY'
+import os, re, sys, tempfile
+
+path, appid = sys.argv[1], sys.argv[2]
+
+def skip_string(s, i):
+    i += 1
+    while i < len(s):
+        if s[i] == '\\':
+            i += 2
+        elif s[i] == '"':
+            return i + 1
+        else:
+            i += 1
+    return i
+
+def block_end(s, i):
+    depth = 0
+    while i < len(s):
+        c = s[i]
+        if c == '"':
+            i = skip_string(s, i)
+            continue
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+with open(path, 'r', encoding='utf-8', errors='surrogateescape', newline='') as f:
+    s = f.read()
+
+blocks = []
+for m in re.finditer(r'"%s"\s*\{' % re.escape(appid), s):
+    b = m.end() - 1
+    e = block_end(s, b)
+    if e > b:
+        blocks.append((m.start(), b, e))
+
+target = None
+for b in blocks:
+    if '"LaunchOptions"' in s[b[1]:b[2]]:
+        target = b
+        break
+if target is None:
+    for b in blocks:
+        if '"Playtime"' in s[b[1]:b[2]]:
+            target = b
+            break
+if target is None and blocks:
+    target = blocks[0]
+if target is None:
+    print("NO_BLOCK")
+    sys.exit(2)
+
+_, b, e = target
+inner = s[b:e+1]
+m = re.search(r'("LaunchOptions"\s*)"((?:[^"\\]|\\.)*)"', inner)
+old_esc = m.group(2) if m else ""
+
+def unescape(v):
+    return v.replace('\\"', '"').replace('\\\\', '\\')
+
+def escape(v):
+    return v.replace('\\', '\\\\').replace('"', '\\"')
+
+cur = unescape(old_esc)
+if 'WINEDLLOVERRIDES' in cur:
+    if 'dinput8' in cur and 'xinput1_4' in cur:
+        new = cur
+    else:
+        cur2 = re.sub(r'WINEDLLOVERRIDES=("[^"]*"|\S+)', '', cur).strip()
+        new = 'WINEDLLOVERRIDES=dinput8,xinput1_4=n,b ' + cur2
+else:
+    new = 'WINEDLLOVERRIDES=dinput8,xinput1_4=n,b ' + cur
+new = ' '.join(new.split())
+if '%command%' not in new:
+    new += ' %command%'
+
+esc = escape(new)
+if m:
+    inner2 = inner[:m.start()] + m.group(1) + '"' + esc + '"' + inner[m.end():]
+else:
+    inner2 = inner[:1] + '\n\t\t\t\t\t\t"LaunchOptions"\t\t"' + esc + '"' + inner[1:]
+
+s2 = s[:b] + inner2 + s[e+1:]
+fd, tmp = tempfile.mkstemp(prefix='.localconfig.', dir=os.path.dirname(path))
+with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
+    f.write(s2)
+os.chmod(tmp, os.stat(path).st_mode)
+os.replace(tmp, path)
+print("OLD=" + cur)
+print("NEW=" + new)
+PY
+  then
+    ok "launch options written"
+  else
+    warn "Automatic patch failed. Set these manually in Steam > GTA V > Properties:"
+    printf '  %s\n' 'WINEDLLOVERRIDES=dinput8,xinput1_4=n,b %command%'
+  fi
+}
+
+# ---------------------------------------------------------------- tailscale
+
+install_tailscale() {
+  log "Installing Tailscale"
+  if command -v dnf >/dev/null 2>&1; then
+    run_privileged dnf install -y tailscale
+  elif command -v apt-get >/dev/null 2>&1; then
+    if apt-cache show tailscale >/dev/null 2>&1; then
+      run_privileged apt-get update -y
+      run_privileged apt-get install -y tailscale
+    else
+      curl -fsSL https://tailscale.com/install.sh | run_privileged sh
+    fi
+  elif command -v pacman >/dev/null 2>&1; then
+    run_privileged pacman -S --noconfirm tailscale
+  else
+    die "Install Tailscale manually: https://tailscale.com/download/linux"
+  fi
+}
+
+tailscale_setup() {
+  log "Setting up Tailscale"
+  if [ "$DO_TAILSCALE" -eq 0 ]; then
+    skip "--no-tailscale"
+    return 0
+  fi
+  if ! command -v tailscale >/dev/null 2>&1; then
+    if [ "$ASSUME_YES" -eq 0 ]; then
+      local ans
+      read -r -p "Install Tailscale now? [Y/n] " ans || true
+      case "${ans:-Y}" in [Nn]*) warn "Skipped Tailscale."; return 0 ;; esac
+    fi
+    install_tailscale
+  fi
+  command -v tailscale >/dev/null 2>&1 || { warn "Tailscale install failed."; return 1; }
+
+  run_privileged systemctl enable --now tailscaled >/dev/null 2>&1 || warn "Could not start tailscaled."
+
+  local state="" i
+  for i in {1..20}; do
+    state="$(ts status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null || true)"
+    [ -n "$state" ] && [ "$state" != "NoState" ] && break
+    sleep 0.25
+  done
+  if [ "$state" != "Running" ]; then
+    log "Tailscale login needed (a URL will appear below)."
+    ts up || { warn "tailscale up failed."; return 1; }
+  fi
+
+  TS_IP="$(ts ip -4 2>/dev/null | awk 'NF{print $1; exit}' || true)"
+  TS_DNS="$(ts status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("Self",{}).get("DNSName","").rstrip("."))' 2>/dev/null || true)"
+  if [ -n "$TS_IP" ]; then
+    ok "Tailscale IP: $TS_IP"
+    [ -n "$TS_DNS" ] && ok "MagicDNS: $TS_DNS"
+  else
+    warn "Tailscale is not connected yet."
+    return 1
+  fi
+}
+
+firewall_open() {
+  log "Opening UDP $(server_port) in the host firewall"
+  if [ "$DO_FIREWALL" -eq 0 ]; then
+    skip "--no-firewall"
+    return 0
+  fi
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    run_privileged firewall-cmd --permanent --add-port="$(server_port)/udp" >/dev/null 2>&1 || true
+    run_privileged firewall-cmd --permanent --zone=trusted --add-port="$(server_port)/udp" >/dev/null 2>&1 || true
+    run_privileged firewall-cmd --reload >/dev/null 2>&1 || true
+    ok "firewalld: UDP $(server_port) allowed"
+  elif command -v ufw >/dev/null 2>&1 && run_privileged ufw status 2>/dev/null | grep -q '^Status: active'; then
+    run_privileged ufw allow "$(server_port)/udp" >/dev/null
+    ok "ufw: UDP $(server_port) allowed"
+  else
+    skip "no active host firewall detected"
+  fi
+}
+
+# ---------------------------------------------------------------- server
+
+server_running() {
+  if [ -f "$SERVER_DIR/server.pid" ]; then
+    local pid
+    pid="$(cat "$SERVER_DIR/server.pid" 2>/dev/null || true)"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+  fi
+  pgrep -x 'GtaMp.Server' >/dev/null 2>&1
+}
+
+server_start() {
+  setup_server_paths
+  if server_running; then
+    ok "Server already running on UDP $(server_port)"
+    return 0
+  fi
+  [ -f "$SERVER_BIN" ] || die "Server binary missing: $SERVER_BIN"
+  [ -x "$SERVER_BIN" ] || chmod +x "$SERVER_BIN"
+  log "Starting GtaMp server"
+  (
+    cd "$SERVER_DIR"
+    nohup ./GtaMp.Server >>server.log 2>&1 &
+    echo $! >server.pid
+  )
+  local i
+  for i in {1..20}; do
+    grep -q 'Listening on UDP port' "$SERVER_DIR/server.log" 2>/dev/null && break
+    sleep 0.25
+  done
+  if grep -q 'Listening on UDP port' "$SERVER_DIR/server.log" 2>/dev/null; then
+    ok "listening on UDP $(server_port)"
+  else
+    warn "Server did not report that it is listening. Last log lines:"
+    tail -n 8 "$SERVER_DIR/server.log" >&2 || true
+    return 1
+  fi
+}
+
+server_stop() {
+  setup_server_paths
+  local stopped=0
+  if [ -f "$SERVER_DIR/server.pid" ]; then
+    local pid
+    pid="$(cat "$SERVER_DIR/server.pid" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      stopped=1
+    fi
+    rm -f "$SERVER_DIR/server.pid"
+  fi
+  if pgrep -x 'GtaMp.Server' >/dev/null 2>&1; then
+    pkill -x 'GtaMp.Server' 2>/dev/null || true
+    stopped=1
+  fi
+  [ "$stopped" -eq 1 ] && ok "Server stopped" || skip "Server was not running"
+}
+
+# ---------------------------------------------------------------- commands
+
+cmd_setup() {
+  need_cmd curl; need_cmd unzip; need_cmd python3
+  detect_game
+  setup_server_paths
+  ensure_game_closed
+  log "Checking Proton prefix"
+  PROTON_VERBOSE=1 proton_check || true
+  log "Game: GTA V $GAME_KIND"
+  log "Path: $GAME_DIR"
+  log "Build: $(game_version || echo unknown)"
+  shv_info || die "Could not check dev-c.com for ScriptHookV"
+  shvdn_info || die "Could not check GitHub for ScriptHookVDotNet"
+
+  local compatible=0
+  if shv_compatible || shv_runtime_ok; then
+    compatible=1
+  fi
+  print_compat || true
+  warn_iknow
+
+  if [ "$compatible" -eq 1 ] || [ "$FORCE" -eq 1 ]; then
+    install_shv
+    install_shvdn
+    install_client
+    write_marker yes
+  elif [ -f "$GAME_DIR/ScriptHookV.dll" ]; then
+    warn "ScriptHookV is already installed, but it advertises ${sup:-an unknown build} and your game is $gv."
+    warn "Leaving it in place. If GTA V stops launching, run './gtamp remove-shv'."
+    install_client
+  else
+    disable_shv
+    skip "ScriptHookV/SHVDN not installed (build mismatch)."
+    install_client
+    write_marker no
+  fi
+
+  steam_launch_options
+  proton_setup_if_needed || true
+  tailscale_setup || true
+  firewall_open
+
+  echo
+  ok "Setup complete."
+  if [ "$compatible" -eq 0 ] && [ "$FORCE" -eq 0 ]; then
+    if [ -f "$GAME_DIR/ScriptHookV.dll" ]; then
+      warn "ScriptHookV is installed but not verified for this build; it may still work."
+    else
+      warn "This game build is not supported by ScriptHookV yet. The mod will not load."
+      warn "Run './gtamp update' when dev-c.com publishes a matching build."
+    fi
+  fi
+  echo
+  printf 'Next: %s./gtamp host%s  or  %s./gtamp join <tailscale-ip>%s\n' "$C_BLU" "$C_RST" "$C_BLU" "$C_RST"
+}
+
+cmd_update() {
+  need_cmd curl; need_cmd unzip; need_cmd python3
+  detect_game
+  ensure_game_closed
+  shv_info || die "Could not check dev-c.com for ScriptHookV"
+  shvdn_info || die "Could not check GitHub for ScriptHookVDotNet"
+  local compatible=0
+  if shv_compatible || shv_runtime_ok; then
+    compatible=1
+  fi
+  print_compat || true
+  warn_iknow
+  if [ "$compatible" -eq 1 ] || [ "$FORCE" -eq 1 ]; then
+    install_shv
+    install_shvdn
+    install_client
+    write_marker yes
+    ok "Updated."
+  elif [ -f "$GAME_DIR/ScriptHookV.dll" ]; then
+    warn "ScriptHookV is already installed; leaving it in place."
+    warn "If GTA V stops launching, run './gtamp remove-shv'."
+    install_client
+    return 0
+  else
+    warn "Still no compatible ScriptHookV. Nothing changed."
+    return 1
+  fi
+}
+
+cmd_remove_shv() {
+  detect_game
+  ensure_game_closed
+  disable_shv
+  if [ -f "$GAME_DIR/.gtamp-installed" ]; then
+    sed -i 's/^SHV_INSTALLED=.*/SHV_INSTALLED=no/' "$GAME_DIR/.gtamp-installed" 2>/dev/null || true
+  fi
+  ok "ScriptHookV/SHVDN removed from the game folder."
+}
+
+cmd_host() {
+  detect_game
+  setup_server_paths
+  ensure_client
+  warn_if_mod_inactive
+  tailscale_setup || true
+  firewall_open
+  server_start
+  local port ip
+  port="$(server_port)"
+  ip="$TS_IP"
+  echo
+  printf '%sHost is up.%s\n' "$C_GRN" "$C_RST"
+  if [ -n "$ip" ]; then
+    printf '  Share:      %s%s%s  (UDP %s)\n' "$C_BLU" "$ip" "$C_RST" "$port"
+    [ -n "$TS_DNS" ] && printf '  MagicDNS:   %s%s%s\n' "$C_BLU" "$TS_DNS" "$C_RST"
+    printf '  This PC:    client set to 127.0.0.1\n'
+    set_client_ini ServerHost 127.0.0.1
+  else
+    local lip
+    lip="$(lan_ip)"
+    printf '  Share:      %s%s%s  (UDP %s)\n' "$C_BLU" "${lip:-<your-ip>}" "$C_RST" "$port"
+    if [ -n "$lip" ]; then
+      set_client_ini ServerHost "$lip"
+    fi
+  fi
+  printf '  Friends:    ./gtamp join <address>\n'
+}
+
+cmd_join() {
+  local addr="${1:-}"
+  [ -n "$addr" ] || die "Usage: ./gtamp join <host-ip-or-name>"
+  detect_game
+  case "$addr" in
+    100.*|*.ts.net)
+      tailscale_setup || warn "Tailscale is not ready; the address may not resolve." ;;
+  esac
+  ensure_client
+  warn_if_mod_inactive
+  set_client_ini ServerHost "$addr"
+  if [ -n "$NAME" ]; then
+    set_client_ini PlayerName "$NAME"
+  fi
+  ok "ServerHost=$addr"
+  printf 'Launch GTA V and load a story-mode save.\n'
+}
+
+cmd_steam() {
+  detect_game
+  steam_launch_options
+}
+
+# Drive the Wine 9/10 tool directly.  Going through protontricks here hands the
+# installer the wrong wine when the prefix was created by a different Proton.
+tool_wine() {
+  [ -n "$PROTON_TOOL_DIR" ] && [ -x "$PROTON_TOOL_DIR/files/bin/wine" ] || return 127
+  PATH="$PROTON_TOOL_DIR/files/bin:$PATH" \
+  WINEPREFIX="$PROTON_PREFIX" WINEARCH=win64 \
+    "$PROTON_TOOL_DIR/files/bin/wine" "$@"
+}
+
+tool_winetricks() {
+  [ -n "$PROTON_TOOL_DIR" ] && [ -x "$PROTON_TOOL_DIR/files/bin/wine" ] || return 127
+  [ -x "$WINETRICKS_BIN" ] || return 127
+  PATH="$PROTON_TOOL_DIR/files/bin:$PATH" \
+  WINEPREFIX="$PROTON_PREFIX" WINEARCH=win64 WINETRICKS="$WINETRICKS_BIN" \
+    "$WINETRICKS_BIN" -q "$@"
+}
+
+prefix_set_winver() {
+  tool_wine reg add 'HKCU\Software\Wine' /v Version /t REG_SZ /d "$1" /f >/dev/null 2>&1
+}
+
+# The .NET 4.x installers refuse to run on anything older than Windows 7.  Wine
+# prefixes default to Windows 2003 (5.2), which makes the installer exit at once
+# with code 236 (0x13EC "stop block / requirement not met") before it ever
+# touches the MSI cabinets.
+dotnet_install_into_prefix() {
+  prefix_set_winver win7 || true
+  if ! tool_winetricks dotnet48 vcrun2019; then
+    warn "winetricks dotnet48 vcrun2019 failed."
+    prefix_set_winver win10 || true
+    return 1
+  fi
+  # dotnet48 leaves the prefix at Windows 7; GTA V wants 10.
+  prefix_set_winver win10 || true
+  proton_check || true
+  [ "$PROTON_OK" -eq 1 ]
+}
+
+# User-specific state that must survive a prefix rebuild: saves, graphics
+# settings, Rockstar launcher data and the Social Club login session.
+prefix_backup_userdata() {
+  local pfx="$1" dest="$2"
+  mkdir -p "$dest"
+  log "Backing up saves, settings and login to $dest"
+  [ -d "$pfx/drive_c/users" ] && cp -a "$pfx/drive_c/users" "$dest/"
+  [ -d "$pfx/drive_c/ProgramData/Rockstar Games" ] && \
+    mkdir -p "$dest/ProgramData" && \
+    cp -a "$pfx/drive_c/ProgramData/Rockstar Games" "$dest/ProgramData/"
+  return 0
+}
+
+prefix_restore_userdata() {
+  local pfx="$1" backup="$2"
+  log "Restoring saves, settings and login"
+  [ -d "$backup/users" ] && cp -a "$backup/users" "$pfx/drive_c/"
+  if [ -d "$backup/ProgramData/Rockstar Games" ]; then
+    mkdir -p "$pfx/drive_c/ProgramData"
+    cp -a "$backup/ProgramData/Rockstar Games" "$pfx/drive_c/ProgramData/"
+  fi
+  return 0
+}
+
+# Create a Proton-shaped prefix (drive_c/users/steamuser, version file) with the
+# Wine 9/10 tool.  Proton itself refuses to create one when the compatdata dir
+# still carries an old version stamp, which is why the caller removes it.
+prefix_create_with_tool() {
+  local compat="$1"
+  [ -n "$PROTON_TOOL_DIR" ] && [ -x "$PROTON_TOOL_DIR/proton" ] || return 1
+  STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM_ROOT" \
+  STEAM_COMPAT_DATA_PATH="$compat" \
+  SteamAppId="$APPID" SteamGameId="$APPID" \
+    "$PROTON_TOOL_DIR/proton" run wineboot -u >/dev/null 2>&1
+  [ -d "$compat/pfx/drive_c/users" ]
+}
+
+# A prefix that has been through failed .NET installs stays broken: the MSI
+# cabinet extractor then fails with "FDICopy failed" on every attempt, even with
+# a good Wine.  The only reliable fix is a clean prefix.
+prefix_rebuild() {
+  local compat="$STEAM_ROOT/steamapps/compatdata/$APPID" old="$compat/pfx.gtam-old"
+  [ -n "$PROTON_PREFIX" ] && [ -d "$PROTON_PREFIX" ] || return 1
+  [ -n "$BACKUP_DIR" ] || BACKUP_DIR="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)"
+  prefix_backup_userdata "$PROTON_PREFIX" "$BACKUP_DIR/prefix-userdata" || true
+
+  rm -rf "$old"
+  mv "$PROTON_PREFIX" "$old" || return 1
+  rm -f "$compat/version" "$compat/pfx.lock"
+
+  log "Creating a fresh prefix with $PROTON_TOOL"
+  if ! prefix_create_with_tool "$compat"; then
+    warn "Could not create the new prefix; restoring the old one."
+    rm -rf "$compat/pfx"
+    mv "$old" "$compat/pfx"
+    return 1
+  fi
+  PROTON_PREFIX="$compat/pfx"
+
+  if ! dotnet_install_into_prefix; then
+    warn ".NET failed even in a fresh prefix; the old prefix is kept at $old"
+    return 1
+  fi
+  prefix_restore_userdata "$PROTON_PREFIX" "$BACKUP_DIR/prefix-userdata"
+  rm -rf "$old"
+  return 0
+}
+
+cmd_proton() {
+  need_cmd python3; need_cmd curl
+  detect_game
+  if [ "$DO_PROTON" -eq 0 ]; then
+    skip "--no-proton"
+    return 0
+  fi
+  ensure_game_closed
+  if steam_running; then
+    warn "Steam is running. Close it if protontricks complains about the prefix."
+  fi
+  proton_check || true
+  if [ "$PROTON_OK" -eq 1 ] && [ "$FORCE" -eq 0 ]; then
+    ok "Proton prefix already has real .NET 4.8 and VC++."
+    return 0
+  fi
+  if ! have_protontricks; then
+    if [ "$ASSUME_YES" -eq 0 ]; then
+      local ans
+      read -r -p "Install protontricks now? [Y/n] " ans || true
+      case "${ans:-Y}" in
+        [Nn]*) warn "protontricks is required to fix the prefix; aborting."; return 1 ;;
+      esac
+    fi
+    if ! install_protontricks; then
+      die "Could not install protontricks. Install it manually: https://github.com/Matoking/protontricks"
+    fi
+  fi
+
+  if ! find_proton10; then
+    if ! ensure_proton10; then
+      warn "Install GE-Proton10-34 or Proton 9, then re-run './gtamp proton'."
+      return 1
+    fi
+  fi
+  if ! proton_tool_sane "$PROTON_TOOL_DIR"; then
+    warn "$PROTON_TOOL looks incomplete; re-extracting it."
+    rm -rf "$PROTON_TOOL_DIR"
+    if ! download_proton10 || ! proton_tool_sane "$PROTON_TOOL_DIR"; then
+      warn "Could not get a complete $PROTON_TOOL."
+      return 1
+    fi
+  fi
+  ok "Using $PROTON_TOOL (Wine 10) for the .NET installers"
+
+  log "Installing .NET Framework 4.8 + VC++ 2019 into Proton prefix $APPID"
+  warn "This can take 10-20 minutes. Do not close the terminal."
+
+  if dotnet_install_into_prefix; then
+    ok "Proton prefix is ready for ScriptHookVDotNet."
+    return 0
+  fi
+
+  warn "Installing .NET into the existing prefix failed."
+  if [ "$REBUILD_PREFIX" -eq 1 ]; then
+    if prefix_rebuild; then
+      ok "Rebuilt the prefix; .NET 4.8 + VC++ 2019 are installed."
+      return 0
+    fi
+    warn "Prefix rebuild failed. The old prefix is kept as pfx.gtam-old."
+    return 1
+  fi
+  warn "A prefix that has seen failed .NET installs stays broken (FDICopy errors)."
+  warn "Rebuild it with: ./gtamp proton --rebuild-prefix"
+  return 1
+}
+
+proton_setup_if_needed() {
+  if [ "$DO_PROTON" -eq 0 ]; then
+    skip "--no-proton"
+    return 0
+  fi
+  proton_check || true
+  if [ "$PROTON_OK" -eq 1 ]; then
+    ok "Proton prefix has real .NET 4.8 + VC++."
+    return 0
+  fi
+  if [ "$ASSUME_YES" -eq 1 ]; then
+    cmd_proton || true
+  elif [ -t 0 ]; then
+    local ans
+    printf 'Install real .NET 4.8 + VC++ into the Proton prefix now? [Y/n] '
+    read -r ans || return 0
+    case "${ans:-Y}" in
+      [Nn]*) skip "Proton fix skipped; run './gtamp proton' later." ;;
+      *) cmd_proton || true ;;
+    esac
+  else
+    warn "Proton prefix is missing real .NET 4.8. Run './gtamp proton'."
+  fi
+  return 0
+}
+
+cmd_check() {
+  detect_game
+  proton_check || true
+  shv_info || warn "Could not reach dev-c.com"
+  shvdn_info || warn "Could not reach GitHub"
+  local gv sup installed
+  gv="$(game_version || true)"
+  sup="$(shv_supported_for_game)"
+  installed="$(marker_value SHV_ENHANCED)"
+  [ -f "$GAME_DIR/ScriptHookV.dll" ] || installed=""
+  printf 'Game:        GTA V %s %s\n' "$GAME_KIND" "${gv:-unknown}"
+  printf 'ScriptHookV: latest %s / %s' "${SHV_LEGACY:-?}" "${SHV_ENHANCED:-?}"
+  if [ -n "$installed" ]; then printf '  (installed: %s)' "$installed"; fi
+  printf '\n'
+  printf 'SHVDN:       latest %s' "${SHVDN_TAG:-?}"
+  printf '\n'
+  if shv_runtime_ok; then
+    printf 'Status:      %sworking%s - ScriptHookV loaded (%s)\n' "$C_GRN" "$C_RST" "$(shv_runtime_build || echo ok)"
+  elif [ -n "$gv" ] && [ -n "$sup" ]; then
+    if [ "$(norm_version "$gv")" = "$sup" ]; then
+      printf 'Status:      %scompatible%s\n' "$C_GRN" "$C_RST"
+    else
+      printf 'Status:      %sblocked%s - needs ScriptHookV for %s\n' "$C_YLW" "$C_RST" "$(norm_version "$gv")"
+    fi
+  fi
+  if [ "$PROTON_OK" -eq 0 ]; then
+    printf 'Proton:      %s%s%s - run ./gtamp proton\n' "$C_YLW" "${PROTON_DOTNET:-unknown}" "$C_RST"
+  else
+    printf 'Proton:      %s%s%s\n' "$C_GRN" "${PROTON_DOTNET:-ok}" "$C_RST"
+  fi
+}
+
+cmd_status() {
+  detect_game
+  setup_server_paths
+  shv_info || true
+  local gv sup marker_shv marker_shvdn host
+  gv="$(game_version || true)"
+  sup="$(shv_supported_for_game)"
+  marker_shv="$(marker_value SHV_ENHANCED)"
+  marker_shvdn="$(marker_value SHVDN_TAG)"
+  [ -f "$GAME_DIR/ScriptHookV.dll" ] || marker_shv=""
+  [ -f "$GAME_DIR/ScriptHookVDotNet3.dll" ] || marker_shvdn=""
+  host="$(grep -E '^[[:space:]]*ServerHost[[:space:]]*=' "$GAME_DIR/scripts/GtaMpClient.ini" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)"
+
+  printf 'Game:        GTA V %s\n' "$GAME_KIND"
+  printf 'Path:        %s\n' "$GAME_DIR"
+  printf 'Build:       %s\n' "${gv:-unknown}"
+  if [ -f "$GAME_DIR/ScriptHookV.dll" ]; then
+    printf 'ScriptHookV: installed'
+    [ -n "$marker_shv" ] && printf ' (supports %s)' "$marker_shv"
+    printf '\n'
+  else
+    printf 'ScriptHookV: not installed\n'
+  fi
+  if [ -f "$GAME_DIR/ScriptHookVDotNet3.dll" ]; then
+    printf 'SHVDN:       installed'
+    [ -n "$marker_shvdn" ] && printf ' (%s)' "$marker_shvdn"
+    printf '\n'
+  else
+    printf 'SHVDN:       not installed\n'
+  fi
+  if [ -f "$GAME_DIR/scripts/GtaMp.Client.dll" ]; then
+    printf 'Mod client:  installed (scripts/GtaMp.Client.dll)\n'
+  else
+    printf 'Mod client:  not installed\n'
+  fi
+  printf 'ServerHost:  %s\n' "${host:-<unset>}"
+  proton_check || true
+  printf 'Proton:      %s / %s\n' "${PROTON_DOTNET:-unknown}" "${PROTON_VC:-unknown}"
+  if command -v tailscale >/dev/null 2>&1; then
+    local ip
+    ip="$(ts ip -4 2>/dev/null | awk 'NF{print $1; exit}' || true)"
+    printf 'Tailscale:   %s\n' "${ip:-not connected}"
+  else
+    printf 'Tailscale:   not installed\n'
+  fi
+  if server_running; then
+    printf 'Server:      %srunning%s (UDP %s)\n' "$C_GRN" "$C_RST" "$(server_port)"
+  else
+    printf 'Server:      stopped\n'
+  fi
+  local eff_sup="${marker_shv:-$sup}" runtime_build=""
+  runtime_build="$(shv_runtime_build || true)"
+  if shv_runtime_ok; then
+    if [ "$PROTON_OK" -eq 1 ]; then
+      printf 'Compatibility: %sworking%s - ScriptHookV loaded (%s)\n' "$C_GRN" "$C_RST" "${runtime_build:-ok}"
+    else
+      printf 'Compatibility: %sSHV loads, SHVDN blocked by .NET%s - run ./gtamp proton\n' "$C_YLW" "$C_RST"
+    fi
+  elif [ -n "$gv" ] && [ -n "$eff_sup" ]; then
+    if [ "$(norm_version "$gv")" = "$eff_sup" ]; then
+      printf 'Compatibility: %sready%s\n' "$C_GRN" "$C_RST"
+    else
+      printf 'Compatibility: %sblocked%s - ScriptHookV supports %s, game is %s\n' "$C_YLW" "$C_RST" "$eff_sup" "$(norm_version "$gv")"
+    fi
+  else
+    printf 'Compatibility: %snot installed%s\n' "$C_YLW" "$C_RST"
+  fi
+}
+
+interactive() {
+  detect_game
+  setup_server_paths
+  while true; do
+    echo
+    printf '%sGTA V Multiplayer helper%s\n' "$C_BLU" "$C_RST"
+    echo '  1) Setup / update everything (ScriptHookV, SHVDN, mod, Tailscale)'
+    echo '  2) Host (start server, show Tailscale address)'
+    echo '  3) Join (point client at a host)'
+    echo '  4) Status'
+    echo '  5) Check for compatible ScriptHookV'
+    echo '  6) Fix Proton (.NET 4.8 + VC++ via protontricks)'
+    echo '  7) Stop local server'
+    echo '  q) Quit'
+    local choice
+    read -r -p '> ' choice || break
+    case "$choice" in
+      1) cmd_setup ;;
+      2) cmd_host ;;
+      3) local addr=""; read -r -p 'Host IP or MagicDNS name: ' addr || break; [ -n "$addr" ] && cmd_join "$addr" ;;
+      4) cmd_status ;;
+      5) cmd_check ;;
+      6) cmd_proton ;;
+      7) server_stop ;;
+      q|Q) break ;;
+      *) warn "Unknown choice: $choice" ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------- main
+
+COMMAND=""
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    setup|host|join|status|check|update|proton|remove-shv|steam|stop) COMMAND="$1"; shift ;;
+    -n|--name) [ $# -ge 2 ] || die "$1 needs a value"; NAME="$2"; shift 2 ;;
+    --game) [ $# -ge 2 ] || die "$1 needs a value"; GAME_OVERRIDE="$2"; shift 2 ;;
+    --game-dir) [ $# -ge 2 ] || die "$1 needs a value"; export GTAMP_GAME_DIR="$2"; shift 2 ;;
+    --no-tailscale) DO_TAILSCALE=0; shift ;;
+    --no-firewall) DO_FIREWALL=0; shift ;;
+    --no-steam) DO_STEAM=0; shift ;;
+    --no-proton) DO_PROTON=0; shift ;;
+    --with-trainer) WITH_TRAINER=1; shift ;;
+    --force) FORCE=1; shift ;;
+    --rebuild-prefix) REBUILD_PREFIX=1; shift ;;
+    --i-know-what-im-doing) I_KNOW=1; FORCE=1; shift ;;
+    -y|--yes) ASSUME_YES=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; while [ $# -gt 0 ]; do POSITIONAL+=("$1"); shift; done ;;
+    -*) die "Unknown option: $1 (try --help)" ;;
+    *) POSITIONAL+=("$1"); shift ;;
+  esac
+done
+
+if [ -z "$COMMAND" ]; then
+  if [ "${#POSITIONAL[@]}" -gt 0 ]; then
+    die "Unknown command: ${POSITIONAL[0]} (try --help)"
+  fi
+  if [ -t 0 ]; then interactive; else usage; fi
+  exit 0
+fi
+
+case "$COMMAND" in
+  setup)  cmd_setup ;;
+  host)   cmd_host ;;
+  join)   cmd_join "${POSITIONAL[0]:-}" ;;
+  status) cmd_status ;;
+  check)  cmd_check ;;
+  update)     cmd_update ;;
+  proton)     cmd_proton ;;
+  remove-shv) cmd_remove_shv ;;
+  steam)      cmd_steam ;;
+  stop)   server_stop ;;
+  *)      die "Unknown command: $COMMAND" ;;
+esac

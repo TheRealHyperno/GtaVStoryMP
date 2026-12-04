@@ -1,0 +1,27 @@
+GTA V Story Mode Multiplayer - Milestone 1
+==========================================
+
+client/
+  Copy GtaMp.Client.dll and GtaMpClient.ini into the GTA V "scripts" folder.
+  Requires ScriptHookV + ScriptHookVDotNet Enhanced 1.1.0.6 or newer.
+  Story mode only. Do not use in GTA Online.
+
+server-win-x64/
+  Run GtaMp.Server.exe on Windows. Edit server.ini for the UDP port.
+
+server-linux-arm64/  (Android/Termux, Raspberry Pi, ARM servers)
+server-linux-x64/    (normal x86-64 Linux)
+  Copy the binary somewhere executable (for example your Termux home) and run
+  ./GtaMp.Server. Android's shared storage usually does not allow executing
+  binaries directly and does not preserve executable bits. Edit server.ini
+  for the UDP port.
+
+source/
+  Full C# source, tests and GitHub Actions workflow, ready to browse.
+
+GtaVMultiplayer-source.tar.gz
+  The same source as a tar.gz archive. Use this if you want to copy the
+  project back to a build machine with executable script permissions intact
+  (for example: tar -xzf GtaVMultiplayer-source.tar.gz -C ~/GtaVMultiplayer).
+
+See README.md for full install, build, Proton and testing instructions.

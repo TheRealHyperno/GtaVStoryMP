@@ -1,0 +1,31 @@
+# Build output
+bin/
+obj/
+dist/
+artifacts/
+
+# IDE and local settings
+.vs/
+.vscode/
+*.user
+*.suo
+*.userprefs
+
+# Test and coverage output
+TestResults/
+*.trx
+coverage*.xml
+coverage*.json
+
+# Runtime logs and crash dumps
+*.log
+*.dmp
+
+# Locally installed SDKs
+.dotnet/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Do not ignore refs/: the vendored ScriptHookVDotNet3.dll is required to build.
