@@ -1,4 +1,4 @@
-# GTA V Story Mode Multiplayer — Milestone 2
+# GTA V Story Mode Multiplayer — Milestone 3
 
 A small, from-scratch multiplayer mod for **GTA V story mode** with a shared
 protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
@@ -8,8 +8,11 @@ protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
 > services, or `NETWORK_*` natives. Do not load it in GTA Online.
 
 Milestone 1 was intentionally small: players saw each other as remote peds.
-Milestone 2 adds **remote vehicles**: when a player gets into a car, everyone
+Milestone 2 added **remote vehicles**: when a player gets into a car, everyone
 else sees that car driving around with them in it.
+Milestone 3 adds **real character models**: remote players look like the
+protagonist they are actually playing, and switching character with the story
+mode wheel updates them for everyone.
 
 ## What works
 
@@ -29,6 +32,13 @@ else sees that car driving around with them in it.
   stolen or pushing local physics around. If the sender's model is not in the
   receiver's CD image a base-game car is substituted and logged once.
   `RemoteVehicles=false` in `GtaMpClient.ini` turns it off.
+- **Real character models (Milestone 3).** Every state packet now carries the
+  sender's own ped model hash, so a remote player looks like Franklin, Michael
+  or Trevor instead of a stand-in NPC. Because story mode lets a player switch
+  character at will, the receiver rebuilds its proxy whenever the hash changes -
+  the swap shows up within one state update, and the remote ped is re-seated in
+  its car automatically. `RemotePedModel` in `GtaMpClient.ini` is now only a
+  fallback for a sender whose model cannot be streamed.
 - Time-based interpolation ~100 ms behind real time, with bounded velocity
   extrapolation when packets are late.
 - Debug overlay with ping, packet loss, connected player count and player list.
@@ -63,9 +73,7 @@ only `GtaMp.Client.dll` and `GtaMpClient.ini` need to be copied into `scripts/`.
 - [ScriptHookVDotNet Enhanced](https://github.com/Chiheb-Bacha/ScriptHookVDotNetEnhanced)
   **1.1.0.6 or newer** (`ScriptHookVDotNet3.dll`). It supports both Legacy and
   Enhanced; the client is compiled against its API.
-- The built `GtaMp.Client.dll` and `GtaMpClient.ini`. A convenience build of
-  the client lives in `client/` in this repository, but building from source
-  is always the more current option.
+- The built `GtaMp.Client.dll` and `GtaMpClient.ini`.
 - A reachable UDP server (see below).
 
 ### To build
@@ -315,7 +323,7 @@ Verified on the headless build host (no GTA V available):
 interpolation on screen, Legacy/Enhanced in-game behavior, and Proton. Those
 require the manual checklist above.
 
-## Milestone 2 non-goals
+## Milestone 3 non-goals
 
 - No GTA Online, Rockstar services, or session/peer networking.
 - Remote vehicles are **proxies only**: their transform is driven by the
@@ -324,6 +332,9 @@ require the manual checklist above.
   carried by it.
 - No damage, death, weapon-fire or remote animation clips. Movement state is
   carried in the packet but is not played on remote peds.
+- Only the sender's ped **model** is sent, not its customization. A story-mode
+  protagonist is enough to identify a player; online-style custom freemode
+  characters would still arrive as the base freemode model.
 - No chat, server browser, accounts, authentication or persistence.
 - No anti-cheat. The connection key is only a lightweight filter.
 

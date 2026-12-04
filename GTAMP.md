@@ -146,6 +146,10 @@ Two more things that trip up manual `.NET` installs:
 | `./gtamp update` | re-install ScriptHookV/SHVDN/client |
 | `./gtamp proton` | install real .NET 4.8 + VC++ into the Proton prefix |
 | `./gtamp proton --rebuild-prefix` | rebuild a broken prefix from scratch (keeps saves/login) |
+
+The mod ships with remote peds, remote vehicles and real character models:
+other players appear as the protagonist they are playing, and switch with them.
+`RemoteVehicles=false` in the client INI turns vehicle proxies off.
 | `./gtamp remove-shv` | remove ScriptHookV/SHVDN (backup first) |
 | `./gtamp steam` | rewrite Steam launch options (Steam must be closed) |
 | `./gtamp stop` | stop the local server |

@@ -40,6 +40,19 @@ namespace GtaMp.Client.Game
                 result.Health = Quantization.QuantizeHealth(ped.IsDead ? 0 : ped.Health);
                 result.WeaponHash = unchecked((uint)Function.Call<int>(Hash.GET_SELECTED_PED_WEAPON, ped));
 
+                // Milestone 3: send which character this actually is, so other players see
+                // Franklin/Michael/Trevor instead of a stand-in model. Story mode lets the
+                // player switch at any time, and this is read every tick, so the remote
+                // side sees the switch within one state update.
+                try
+                {
+                    result.PedModel = unchecked((uint)ped.Model.Hash);
+                }
+                catch
+                {
+                    result.PedModel = 0;
+                }
+
                 bool inVehicle = false;
                 Vehicle vehicle = null;
                 try

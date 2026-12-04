@@ -42,15 +42,26 @@ namespace GtaMp.Client.Game
                 initialState = new PlayerState();
             }
 
+            // Milestone 3: the sender's own character model comes first, so players look
+            // like Franklin/Michael/Trevor rather than a stand-in. The configured model
+            // and the base-game fallbacks below cover a sender whose model this install
+            // cannot stream (for example a mission-specific ped).
+            List<int> hashes = new List<int>();
+            List<string> labels = new List<string>();
+
+            if (initialState.PedModel != 0)
+            {
+                hashes.Add(unchecked((int)initialState.PedModel));
+                labels.Add("sender model 0x" + initialState.PedModel.ToString("X8"));
+            }
+
             for (int i = 0; i < _candidates.Count; i++)
             {
-                string name = _candidates[i];
-                int hash = 0;
-
+                int hash;
                 try
                 {
 #pragma warning disable 618
-                    hash = GTA.Game.GenerateHash(name);
+                    hash = GTA.Game.GenerateHash(_candidates[i]);
 #pragma warning restore 618
                 }
                 catch
@@ -60,22 +71,44 @@ namespace GtaMp.Client.Game
 
                 if (hash == 0)
                 {
-                    LogMissingOnce(name, "hash generation returned 0");
+                    LogMissingOnce(_candidates[i], "hash generation returned 0");
                     continue;
                 }
+
+                bool duplicate = false;
+                for (int j = 0; j < hashes.Count; j++)
+                {
+                    if (hashes[j] == hash)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+
+                if (!duplicate)
+                {
+                    hashes.Add(hash);
+                    labels.Add(_candidates[i]);
+                }
+            }
+
+            for (int i = 0; i < hashes.Count; i++)
+            {
+                int hash = hashes[i];
+                string label = labels[i];
 
                 try
                 {
                     Model model = new Model(hash);
                     if (!model.IsInCdImage)
                     {
-                        LogMissingOnce(name, "not present in the CD image");
+                        LogMissingOnce(label, "not present in the CD image");
                         continue;
                     }
 
                     if (!model.IsValid)
                     {
-                        LogMissingOnce(name, "model is not valid");
+                        LogMissingOnce(label, "model is not valid");
                         continue;
                     }
 
@@ -83,7 +116,7 @@ namespace GtaMp.Client.Game
                     if (!model.IsLoaded)
                     {
                         model.MarkAsNoLongerNeeded();
-                        LogMissingOnce(name, "model did not load within 1000 ms");
+                        LogMissingOnce(label, "model did not load within 1000 ms");
                         continue;
                     }
 
@@ -93,7 +126,7 @@ namespace GtaMp.Client.Game
 
                     if (ped == null || !ped.Exists())
                     {
-                        LogMissingOnce(name, "World.CreatePed returned no ped");
+                        LogMissingOnce(label, "World.CreatePed returned no ped");
                         continue;
                     }
 
@@ -120,14 +153,14 @@ namespace GtaMp.Client.Game
 
                     if (_log != null)
                     {
-                        _log("Spawned remote ped for player " + playerId + " using " + name);
+                        _log("Spawned remote ped for player " + playerId + " using " + label);
                     }
 
                     return new ShvdnRemotePed(ped);
                 }
                 catch (Exception ex)
                 {
-                    LogMissingOnce(name, ex.GetType().Name + ": " + ex.Message);
+                    LogMissingOnce(label, ex.GetType().Name + ": " + ex.Message);
                 }
             }
 

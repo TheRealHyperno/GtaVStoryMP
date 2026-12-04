@@ -15,6 +15,14 @@ namespace GtaMp.Shared
         public byte Health;
         public MovementState Movement;
         public uint WeaponHash;
+
+        /// <summary>
+        /// Model hash of the sender's own ped, or 0 when the sender predates Milestone 3.
+        /// Story mode lets a player switch between Franklin, Michael and Trevor, so this
+        /// changes at runtime and the receiver respawns its proxy to match.
+        /// </summary>
+        public uint PedModel;
+
         public bool InVehicle;
         public uint VehicleModel;
         public byte SeatIndex;
@@ -33,6 +41,7 @@ namespace GtaMp.Shared
                 Health = Health,
                 Movement = Movement,
                 WeaponHash = WeaponHash,
+                PedModel = PedModel,
                 InVehicle = InVehicle,
                 VehicleModel = VehicleModel,
                 SeatIndex = SeatIndex,
@@ -377,6 +386,14 @@ namespace GtaMp.Shared
                 flags |= 1;
             }
 
+            // Bit 1 marks the appended ped model. Clients older than Milestone 3 stop
+            // reading after WeaponHash, so trailing bytes are simply ignored by them and
+            // the two versions stay interoperable. The server relays the raw bytes.
+            if (state.PedModel != 0)
+            {
+                flags |= 2;
+            }
+
             writer.WriteByte(flags);
             writer.WriteByte((byte)state.Movement);
             writer.WriteUInt16(state.Sequence);
@@ -393,6 +410,11 @@ namespace GtaMp.Shared
                 Quantization.WritePosition(writer, state.VehiclePosition);
                 Quantization.WriteRotation(writer, state.VehicleRotation);
                 writer.WriteInt16(Quantization.QuantizeSpeed(state.VehicleSpeed));
+            }
+
+            if ((flags & 2) != 0)
+            {
+                writer.WriteUInt32(state.PedModel);
             }
         }
 
@@ -453,6 +475,18 @@ namespace GtaMp.Shared
                 result.VehiclePosition = vehiclePosition;
                 result.VehicleRotation = vehicleRotation;
                 result.VehicleSpeed = Quantization.DequantizeSpeed(speed);
+            }
+
+            if ((flags & 2) != 0)
+            {
+                uint pedModel;
+                if (!reader.TryReadUInt32(out pedModel))
+                {
+                    state = null;
+                    return false;
+                }
+
+                result.PedModel = pedModel;
             }
 
             if ((int)result.Movement > (int)MovementState.Shoot)

@@ -37,6 +37,9 @@ namespace GtaMp.Client
         private readonly HashSet<ushort> _spawnFailureLogged = new HashSet<ushort>();
         private readonly HashSet<ushort> _vehicleFailureLogged = new HashSet<ushort>();
 
+        /// <summary>Model hash each remote ped proxy was spawned with (Milestone 3).</summary>
+        private readonly Dictionary<ushort, uint> _pedModels = new Dictionary<ushort, uint>();
+
         public MultiplayerScript()
         {
             string baseDirectory = GetBaseDirectory();
@@ -213,10 +216,23 @@ namespace GtaMp.Client
             IRemotePed existing;
             if (_peds.TryGetValue(playerId, out existing))
             {
-                if (!existing.IsValid)
+                uint knownModel;
+                _pedModels.TryGetValue(playerId, out knownModel);
+
+                // Milestone 3: story mode players can switch character at any time, so a
+                // changed model hash means the proxy has to be rebuilt. The vehicle proxy
+                // survives this - only the ped is replaced, and it is re-seated next tick.
+                if (!existing.IsValid || (sampled.PedModel != 0 && knownModel != sampled.PedModel))
                 {
                     _peds.Remove(playerId);
+                    if (_seated.Remove(playerId))
+                    {
+                        existing.SetSeated(false);
+                    }
+
                     _pedSpawner.Delete(existing);
+                    _pedModels.Remove(playerId);
+                    _nextSpawnAttempt.Remove(playerId);
                     return null;
                 }
 
@@ -234,6 +250,7 @@ namespace GtaMp.Client
             if (spawned != null)
             {
                 _peds[playerId] = spawned;
+                _pedModels[playerId] = sampled.PedModel;
                 _nextSpawnAttempt.Remove(playerId);
                 _spawnFailureLogged.Remove(playerId);
                 return spawned;
@@ -368,6 +385,7 @@ namespace GtaMp.Client
                 _pedSpawner.Delete(ped);
             }
 
+            _pedModels.Remove(playerId);
             _nextSpawnAttempt.Remove(playerId);
             _spawnFailureLogged.Remove(playerId);
         }
@@ -387,6 +405,7 @@ namespace GtaMp.Client
 
             _nextSpawnAttempt.Clear();
             _spawnFailureLogged.Clear();
+            _pedModels.Clear();
         }
 
         private void DrawOverlay()

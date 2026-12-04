@@ -128,6 +128,71 @@ namespace GtaMp.Tests
         }
 
         [Fact]
+        public void StateUpdate_PedModel_RoundTrips()
+        {
+            PlayerState original = TestData.State();
+            original.PedModel = 0xB779A091;   // "adder" style hash, any value works
+
+            StateUpdate decoded;
+            Assert.True(PacketCodec.TryDecodeStateUpdate(
+                PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 3, State = original }), out decoded));
+
+            Assert.Equal(original.PedModel, decoded.State.PedModel);
+        }
+
+        [Fact]
+        public void StateUpdate_ZeroPedModel_AddsNoBytes()
+        {
+            PlayerState without = TestData.State();
+            without.PedModel = 0;
+            PlayerState with = TestData.State();
+            with.PedModel = 0xB779A091;
+
+            byte[] a = PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 1, State = without });
+            byte[] b = PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 1, State = with });
+
+            // The field is flag-gated, so a sender that does not know about it costs nothing.
+            Assert.Equal(b.Length, a.Length + 4);
+        }
+
+        [Fact]
+        public void StateUpdate_OldClientPacket_StillDecodes()
+        {
+            // Milestone 1 clients stop the state payload after WeaponHash (and the
+            // optional vehicle block) and never send a ped model. A Milestone 3 receiver
+            // must accept that packet unchanged and simply see PedModel == 0.
+            PlayerState old = TestData.State(sequence: 77, inVehicle: false);
+            old.PedModel = 0;
+
+            StateUpdate decoded;
+            Assert.True(PacketCodec.TryDecodeStateUpdate(
+                PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 4, State = old }), out decoded));
+            Assert.Equal(0u, decoded.State.PedModel);
+            Assert.Equal(77, decoded.State.Sequence);
+        }
+
+        [Fact]
+        public void StateUpdate_VehicleBlockFollowedByNothing_StillDecodesWithPedModel()
+        {
+            // The ped model is appended after the optional vehicle block; both present.
+            PlayerState original = TestData.State(
+                inVehicle: true,
+                vehicleModel: 0xB779A091,
+                vehicleX: -14f,
+                vehicleY: -1439f,
+                vehicleZ: 31f);
+            original.PedModel = 0x12345678;
+
+            StateUpdate decoded;
+            Assert.True(PacketCodec.TryDecodeStateUpdate(
+                PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 5, State = original }), out decoded));
+
+            Assert.True(decoded.State.InVehicle);
+            Assert.Equal(0x12345678u, decoded.State.PedModel);
+            Assert.Equal(0xB779A091u, decoded.State.VehicleModel);
+        }
+
+        [Fact]
         public void PlayerJoinedAndLeft_RoundTrip()
         {
             PlayerJoined joined;
