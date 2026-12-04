@@ -66,6 +66,12 @@ namespace GtaMp.Shared
 
         public event Action<string> ConnectionClosed;
 
+        /// <summary>
+        /// Milestone 6. Raised when the current world owner reports time and weather.
+        /// Raised for the owner's own packet too, which the script simply ignores.
+        /// </summary>
+        public event Action<WorldStatePacket> WorldStateReceived;
+
         public event Action<string> Log;
 
         public ushort LocalPlayerId { get; private set; }
@@ -196,6 +202,10 @@ namespace GtaMp.Shared
 
                     case PacketType.Damage:
                         HandleDamage(data);
+                        break;
+
+                    case PacketType.WorldState:
+                        HandleWorldState(data);
                         break;
 
                     default:
@@ -436,6 +446,52 @@ namespace GtaMp.Shared
             };
 
             Send(PacketCodec.EncodeDamage(packet), PacketDelivery.ReliableOrdered);
+        }
+
+        /// <summary>
+        /// Milestone 6. Broadcast the shared time and weather. Called only by the current
+        /// world owner; the server relays it to everybody else.
+        /// </summary>
+        public void SendWorldState(int minuteOfDay, byte weatherId)
+        {
+            if (!IsHandshaken)
+            {
+                return;
+            }
+
+            if (minuteOfDay < 0)
+            {
+                minuteOfDay = 0;
+            }
+
+            if (minuteOfDay > 1439)
+            {
+                minuteOfDay = 1439;
+            }
+
+            WorldStatePacket packet = new WorldStatePacket
+            {
+                MinuteOfDay = (ushort)minuteOfDay,
+                WeatherId = weatherId
+            };
+
+            Send(PacketCodec.EncodeWorldState(packet), PacketDelivery.ReliableOrdered);
+        }
+
+        private void HandleWorldState(byte[] data)
+        {
+            WorldStatePacket world;
+            if (!PacketCodec.TryDecodeWorldState(data, out world))
+            {
+                LogMessage("Malformed world state packet");
+                return;
+            }
+
+            Action<WorldStatePacket> handler = WorldStateReceived;
+            if (handler != null)
+            {
+                handler(world);
+            }
         }
 
         private void HandleDamage(byte[] data)

@@ -107,6 +107,18 @@ namespace GtaMp.Shared
         public ushort Amount;
     }
 
+    /// <summary>
+    /// Milestone 6. The shared time of day and weather. Only the current world owner
+    /// sends it, so a session cannot end up with two clocks fighting.
+    /// </summary>
+    public sealed class WorldStatePacket
+    {
+        /// <summary>Minutes since midnight, 0..1439.</summary>
+        public ushort MinuteOfDay;
+        /// <summary>Index into the client's fixed weather name table.</summary>
+        public byte WeatherId;
+    }
+
     public static class PacketCodec
     {
         public static bool TryGetType(byte[] data, out PacketType type)
@@ -418,6 +430,44 @@ namespace GtaMp.Shared
                     VictimPlayerId = victim,
                     WeaponHash = weapon,
                     Amount = amount
+                };
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static byte[] EncodeWorldState(WorldStatePacket packet)
+        {
+            PacketWriter writer = new PacketWriter(8);
+            writer.WriteByte((byte)PacketType.WorldState);
+            writer.WriteUInt16(packet.MinuteOfDay);
+            writer.WriteByte(packet.WeatherId);
+            return writer.ToArray();
+        }
+
+        public static bool TryDecodeWorldState(byte[] data, out WorldStatePacket packet)
+        {
+            packet = null;
+            try
+            {
+                PacketReader reader = new PacketReader(data);
+                byte type;
+                ushort minute;
+                byte weather;
+                if (!reader.TryReadByte(out type) || type != (byte)PacketType.WorldState
+                    || !reader.TryReadUInt16(out minute)
+                    || !reader.TryReadByte(out weather))
+                {
+                    return false;
+                }
+
+                packet = new WorldStatePacket
+                {
+                    MinuteOfDay = minute,
+                    WeatherId = weather
                 };
                 return true;
             }

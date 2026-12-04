@@ -28,6 +28,7 @@ namespace GtaMp.Client
         private readonly IDamageSource _damageSource;
         private readonly IPlayerDamage _playerDamage;
         private readonly IGunfireSource _gunfire;
+        private readonly IWorldState _worldState;
         private readonly IOverlay _overlay;
         private readonly ClientSession _session;
         private readonly LiteNetClient _net;
@@ -42,6 +43,10 @@ namespace GtaMp.Client
 
         /// <summary>Model hash each remote ped proxy was spawned with (Milestone 3).</summary>
         private readonly Dictionary<ushort, uint> _pedModels = new Dictionary<ushort, uint>();
+
+        /// <summary>Milestone 6. How often the world owner broadcasts clock and weather.</summary>
+        private const double WorldSendInterval = 5.0;
+        private double _nextWorldSend;
 
         public MultiplayerScript()
         {
@@ -71,6 +76,7 @@ namespace GtaMp.Client
             _damageSource = new ShvdnDamageSource();
             _playerDamage = new ShvdnPlayerDamage(_logger.Log);
             _gunfire = new ShvdnGunfire(_config.RemoteGunfire, _logger.Log);
+            _worldState = new ShvdnWorldState(_logger.Log);
             _overlay = new ShvdnOverlay();
 
             _session = new ClientSession(
@@ -90,6 +96,7 @@ namespace GtaMp.Client
             _session.RemotePlayerLeft += OnRemotePlayerLeft;
             _session.ConnectionClosed += OnConnectionClosed;
             _session.DamageReceived += OnDamageReceived;
+            _session.WorldStateReceived += OnWorldStateReceived;
 
             _net = new LiteNetClient(_config, _clock, _session, _logger.Log);
 
@@ -119,6 +126,7 @@ namespace GtaMp.Client
                 }
 
                 UpdateRemotePeds();
+                SendWorldStateIfOwner(_clock.NowSeconds);
             }
             else if (_peds.Count > 0)
             {
@@ -247,7 +255,7 @@ namespace GtaMp.Client
                     return null;
                 }
 
-                existing.Apply(sampled);
+                existing.Apply(sampled, now);
                 return existing;
             }
 
@@ -355,7 +363,7 @@ namespace GtaMp.Client
                 ped.SetSeated(false);
                 if (sampled != null)
                 {
-                    ped.Apply(sampled);
+                    ped.Apply(sampled, _clock.NowSeconds);
                 }
             }
 
@@ -411,6 +419,65 @@ namespace GtaMp.Client
             {
                 _session.SendDamage(hits[i].VictimPlayerId, hits[i].WeaponHash, hits[i].Amount);
             }
+        }
+
+        /// <summary>
+        /// Milestone 6. Whoever joined first owns the shared clock and weather, so a
+        /// session can never end up with two clients broadcasting different weather.
+        /// </summary>
+        private bool IsWorldOwner()
+        {
+            if (!_session.IsHandshaken || !_config.RemoteWorld)
+            {
+                return false;
+            }
+
+            ushort mine = _session.LocalPlayerId;
+            foreach (ushort id in _session.Players.Keys)
+            {
+                if (id < mine)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void SendWorldStateIfOwner(double now)
+        {
+            if (!IsWorldOwner())
+            {
+                return;
+            }
+
+            if (now < _nextWorldSend)
+            {
+                return;
+            }
+
+            _nextWorldSend = now + WorldSendInterval;
+            int minuteOfDay;
+            byte weatherId;
+            _worldState.Read(out minuteOfDay, out weatherId);
+            _session.SendWorldState(minuteOfDay, weatherId);
+        }
+
+        private void OnWorldStateReceived(WorldStatePacket world)
+        {
+            if (!_config.RemoteWorld)
+            {
+                return;
+            }
+
+            // The owner's own broadcast loops back to them; applying it is harmless but
+            // pointless, so skip it and leave the local clock running.
+            if (IsWorldOwner())
+            {
+                return;
+            }
+
+            _worldState.Apply(world.MinuteOfDay, world.WeatherId);
         }
 
         private void OnConnectionClosed(string reason)

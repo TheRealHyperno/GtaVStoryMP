@@ -159,6 +159,9 @@ namespace GtaMp.Shared
                 case PacketType.Damage:
                     return HandleDamage(connection, data, nowSeconds);
 
+                case PacketType.WorldState:
+                    return HandleWorldState(connection, data);
+
                 case PacketType.Ping:
                     return HandlePing(connection, data);
 
@@ -428,6 +431,37 @@ namespace GtaMp.Shared
             }
 
             return Empty();
+        }
+
+        /// <summary>
+        /// Milestone 6. Relays the shared clock and weather to every other player. The
+        /// sender is skipped, otherwise they would fight their own broadcast.
+        /// </summary>
+        private IReadOnlyList<OutboundMessage> HandleWorldState(ServerConnection connection, byte[] data)
+        {
+            WorldStatePacket world;
+            if (!PacketCodec.TryDecodeWorldState(data, out world))
+            {
+                LogMessage("Connection " + connection.ConnectionId + ": malformed world state packet");
+                return Empty();
+            }
+
+            List<OutboundMessage> messages = new List<OutboundMessage>(_players.Count);
+            foreach (ServerConnection other in _players.Values)
+            {
+                if (other == connection || !other.Handshaken)
+                {
+                    continue;
+                }
+
+                messages.Add(new OutboundMessage(
+                    other.ConnectionId,
+                    data,
+                    PacketDelivery.ReliableOrdered,
+                    false));
+            }
+
+            return messages;
         }
 
         private IReadOnlyList<OutboundMessage> HandlePing(ServerConnection connection, byte[] data)

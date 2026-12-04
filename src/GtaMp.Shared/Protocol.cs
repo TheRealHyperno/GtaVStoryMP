@@ -53,7 +53,13 @@ namespace GtaMp.Shared
         /// Milestone 4. Sent by the player who landed a hit, routed by the server to the
         /// player who was hit. The victim stays authoritative over their own health.
         /// </summary>
-        Damage = 8
+        Damage = 8,
+
+        /// <summary>
+        /// Milestone 6. Broadcast by whichever client currently owns the shared clock and
+        /// weather, so everybody stands in the same time of day and the same weather.
+        /// </summary>
+        WorldState = 9
     }
 
     public static class Protocol

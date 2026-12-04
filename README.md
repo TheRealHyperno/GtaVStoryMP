@@ -1,4 +1,4 @@
-# GTA V Story Mode Multiplayer — Milestone 5
+# GTA V Story Mode Multiplayer — Milestone 6
 
 A small, from-scratch multiplayer mod for **GTA V story mode** with a shared
 protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
@@ -9,8 +9,9 @@ protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
 
 Milestone 1 was intentionally small: players saw each other as remote peds.
 Milestone 2 added **remote vehicles**, Milestone 3 **real character models**,
-Milestone 4 **damage**, and Milestone 5 **guns**: the weapon a player is
-holding appears in their hands and you hear them shoot.
+Milestone 4 **damage**, Milestone 5 **guns** - the weapon a player is holding
+appears in their hands and you hear them shoot - and Milestone 6 **walking
+animations** plus a **shared clock and weather**.
 
 ## What works
 
@@ -55,6 +56,17 @@ holding appears in their hands and you hear them shoot.
   doubling up on the damage the shooter already reported. Shot cadence follows
   the weapon's group, so a pistol is not a machine gun. `RemoteGunfire=false`
   in `GtaMpClient.ini` silences it.
+- **Walking animations (Milestone 6).** Movement state was in the packet since
+  Milestone 1 but never used, which is why remote players used to glide around
+  like they were on ice. A moving proxy is now given a real go-straight task
+  toward where the sender is heading, so walk, run and sprint animate on their
+  own; standing still, aiming and shooting take the position write back. The
+  task is re-pointed every 250 ms and hard-snaps past 5 m of divergence, so lag
+  spikes and teleports correct instead of walking across the map.
+- **Shared clock and weather (Milestone 6).** Whoever joined first owns them
+  and broadcasts every 5 seconds, so a session cannot end up with two clients
+  arguing about whether it is raining. `RemoteWorld=false` in
+  `GtaMpClient.ini` opts out.
 - Time-based interpolation ~100 ms behind real time, with bounded velocity
   extrapolation when packets are late.
 - Debug overlay with ping, packet loss, connected player count and player list.
@@ -343,9 +355,17 @@ Verified on the headless build host (no GTA V available):
 interpolation on screen, Legacy/Enhanced in-game behavior, and Proton. Those
 require the manual checklist above.
 
-## Milestone 5 non-goals
+## Milestone 6 non-goals
 
 - No GTA Online, Rockstar services, or session/peer networking.
+- **The world is still per-player.** Only clock and weather are shared.
+  NPCs, traffic, cops, wanted level and explosions stay local, because those
+  are streamed entities with ownership, not values to copy - sharing them is a
+  different architecture, not a packet.
+- Locomotion is **task-driven, not mocap-synced**. The proxy plays the right
+  walk/run/sprint clip from the movement state, but not the sender's exact
+  stride, and there is no jump, fall, swim or climb animation. A remote player
+  jumping looks like they are sprinting on the spot.
 - Gunfire is **directional but not aimed**. The protocol carries a ped heading
   but no aim pitch, so a remote player's tracer is always level even when they
   are shooting up or down a hill. The sound and flash come from the right

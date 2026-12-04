@@ -211,6 +211,33 @@ namespace GtaMp.Tests
         }
 
         [Fact]
+        public void WorldState_RoundTrips()
+        {
+            WorldStatePacket original = new WorldStatePacket
+            {
+                MinuteOfDay = 1315,
+                WeatherId = 7
+            };
+
+            WorldStatePacket decoded;
+            Assert.True(PacketCodec.TryDecodeWorldState(PacketCodec.EncodeWorldState(original), out decoded));
+            Assert.Equal(original.MinuteOfDay, decoded.MinuteOfDay);
+            Assert.Equal(original.WeatherId, decoded.WeatherId);
+        }
+
+        [Fact]
+        public void WorldState_ClampsAtTheEdges()
+        {
+            // The codec passes values through untouched; clamping is the sender's job,
+            // but a nonsense id must still survive the trip so the receiver can ignore it.
+            WorldStatePacket decoded;
+            Assert.True(PacketCodec.TryDecodeWorldState(PacketCodec.EncodeWorldState(
+                new WorldStatePacket { MinuteOfDay = 65535, WeatherId = 200 }), out decoded));
+            Assert.Equal(65535, decoded.MinuteOfDay);
+            Assert.Equal(200, decoded.WeatherId);
+        }
+
+        [Fact]
         public void StateUpdate_VehicleBlockFollowedByNothing_StillDecodesWithPedModel()
         {
             // The ped model is appended after the optional vehicle block; both present.

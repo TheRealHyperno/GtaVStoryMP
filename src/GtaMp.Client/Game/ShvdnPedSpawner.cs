@@ -225,9 +225,20 @@ namespace GtaMp.Client.Game
             /// </summary>
             internal const int ReservoirHealth = 200;
 
+            /// <summary>How often a walking proxy's task is re-pointed at the sender.</summary>
+            private const double RetargetInterval = 0.25;
+
+            /// <summary>How far ahead of the sender the task is aimed, in seconds.</summary>
+            private const float LeadSeconds = 0.35f;
+
+            /// <summary>Divergence past which the proxy snaps instead of walking back.</summary>
+            private const float SnapDistance = 5f;
+
             private readonly Ped _ped;
             private bool _seated;
             private bool _dead;
+            private bool _taskActive;
+            private double _nextRetargetAt;
 
             public ShvdnRemotePed(Ped ped)
             {
@@ -339,7 +350,7 @@ namespace GtaMp.Client.Game
                 }
             }
 
-            public void Apply(PlayerState state)
+            public void Apply(PlayerState state, double nowSeconds)
             {
                 if (!IsValid || state == null)
                 {
@@ -357,16 +368,109 @@ namespace GtaMp.Client.Game
 
                 try
                 {
-                    // Position and heading are interpolated on the shared side at ~100 ms
-                    // behind real time. Setting them every frame is intentional: GTA's
-                    // physics should not be allowed to move a remote proxy away from the
-                    // authoritative snapshot.
-                    _ped.Position = ToGta(state.Position);
-                    _ped.Heading = state.Heading;
+                    UpdateLocomotion(state, nowSeconds);
                 }
                 catch
                 {
                     // A ped can be invalidated by streaming between frames.
+                }
+            }
+
+            /// <summary>
+            /// Milestone 6. Makes the proxy actually walk and run instead of sliding.
+            ///
+            /// Writing Position every frame is what made remote players ice-skate: the
+            /// ped never had a reason to play a locomotion clip. Now a moving proxy is
+            /// given a real go-straight task toward where the sender is heading, which
+            /// animates walk/run/sprint on its own, and the position write is reserved for
+            /// standing still and for snapping after a lag spike or teleport.
+            /// </summary>
+            private void UpdateLocomotion(PlayerState state, double nowSeconds)
+            {
+                GtaVec3 target = ToGta(state.Position);
+                float distance = _ped.Position.DistanceTo(target);
+
+                // Big divergence means a teleport, a respawn or a lag spike: stop the task
+                // and snap rather than letting the proxy walk its way back across the map.
+                if (distance > SnapDistance)
+                {
+                    StopLocomotion();
+                    _ped.Position = target;
+                    _ped.Heading = state.Heading;
+                    _nextRetargetAt = nowSeconds + RetargetInterval;
+                    return;
+                }
+
+                bool moving = state.Movement == MovementState.Walk
+                    || state.Movement == MovementState.Run
+                    || state.Movement == MovementState.Sprint;
+
+                if (!moving)
+                {
+                    // Standing still, aiming or shooting: no locomotion task, so take the
+                    // position back from the animation system.
+                    if (_taskActive)
+                    {
+                        StopLocomotion();
+                    }
+
+                    _ped.Position = target;
+                    _ped.Heading = state.Heading;
+                    return;
+                }
+
+                float blend = MoveBlendFor(state.Movement);
+
+                // Retarget periodically rather than every frame: the task needs a moment to
+                // settle or the ped visibly stutters between steps.
+                if (_taskActive && nowSeconds < _nextRetargetAt)
+                {
+                    return;
+                }
+
+                GtaVec3 ahead = target + new GtaVec3(
+                    state.Velocity.X * LeadSeconds,
+                    state.Velocity.Y * LeadSeconds,
+                    0f);
+
+                Function.Call(
+                    Hash.TASK_GO_STRAIGHT_TO_COORD,
+                    _ped, ahead.X, ahead.Y, ahead.Z,
+                    blend,
+                    -1,                       // indefinite; retargeted below
+                    state.Heading,
+                    0.25f);
+
+                _taskActive = true;
+                _nextRetargetAt = nowSeconds + RetargetInterval;
+            }
+
+            private void StopLocomotion()
+            {
+                if (_taskActive)
+                {
+                    try
+                    {
+                        Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, _ped);
+                    }
+                    catch
+                    {
+                        // Cosmetic only.
+                    }
+                }
+
+                _taskActive = false;
+            }
+
+            private static float MoveBlendFor(MovementState movement)
+            {
+                // SHVDN's move blend ratio: 1.0 walk, 2.0 run, 3.0 sprint.
+                switch (movement)
+                {
+                    case MovementState.Walk: return 1.0f;
+                    case MovementState.Run: return 2.0f;
+                    case MovementState.Sprint: return 3.0f;
+                    default: return 1.0f;
                 }
             }
 

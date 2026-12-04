@@ -137,6 +137,11 @@ namespace GtaMp.Shared
         /// sound. The gun itself is always equipped; this only controls the shots.
         /// </summary>
         public bool RemoteGunfire = true;
+
+        /// <summary>
+        /// Milestone 6. Share time of day and weather, owned by whoever joined first.
+        /// </summary>
+        public bool RemoteWorld = true;
         public int InterpolationDelayMs = 100;
         public int MaxExtrapolationMs = 500;
         public int StateSendHz = (int)Protocol.DefaultStateSendHz;
@@ -167,6 +172,7 @@ namespace GtaMp.Shared
             config.StateSendHz = Clamp(ini.GetInt("StateSendHz", config.StateSendHz), 1, 60);
             config.RemoteVehicles = ini.GetBool("RemoteVehicles", config.RemoteVehicles);
             config.RemoteGunfire = ini.GetBool("RemoteGunfire", config.RemoteGunfire);
+            config.RemoteWorld = ini.GetBool("RemoteWorld", config.RemoteWorld);
             config.ShowDebugOverlay = ini.GetBool("ShowDebugOverlay", config.ShowDebugOverlay);
             config.AutoReconnect = ini.GetBool("AutoReconnect", config.AutoReconnect);
             config.ReconnectDelaySeconds = Clamp(ini.GetInt("ReconnectDelaySeconds", config.ReconnectDelaySeconds), 1, 60);
@@ -216,6 +222,9 @@ namespace GtaMp.Shared
             builder.AppendLine("; Play the gunshot sound and tracer when a remote player fires. The");
             builder.AppendLine("; weapon in their hands is always equipped either way.");
             builder.AppendLine("RemoteGunfire=true");
+            builder.AppendLine();
+            builder.AppendLine("; Share time of day and weather. Whoever joined first owns them.");
+            builder.AppendLine("RemoteWorld=true");
             builder.AppendLine();
             builder.AppendLine("; Render remote players this many milliseconds in the past.");
             builder.AppendLine("InterpolationDelayMs=100");

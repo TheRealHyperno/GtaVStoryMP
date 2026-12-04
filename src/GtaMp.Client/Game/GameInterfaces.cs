@@ -55,6 +55,18 @@ namespace GtaMp.Client.Game
         void Forget(ushort playerId);
     }
 
+    /// <summary>
+    /// Milestone 6. Reads and applies the shared time of day and weather.
+    /// </summary>
+    public interface IWorldState
+    {
+        /// <summary>Reads local time and weather to broadcast (world owner only).</summary>
+        void Read(out int minuteOfDay, out byte weatherId);
+
+        /// <summary>Applies a received world state.</summary>
+        void Apply(int minuteOfDay, byte weatherId);
+    }
+
     /// <summary>Spawns and updates remote peds. Fake implementations can be used in tests.</summary>
     public interface IPedSpawner
     {
@@ -77,7 +89,11 @@ namespace GtaMp.Client.Game
         /// <returns>The damage dealt, or -1 when the proxy was not damaged.</returns>
         int TakeLocalDamage();
 
-        void Apply(PlayerState state);
+        /// <summary>
+        /// Milestone 6. Applies the snapshot, including locomotion: a moving proxy is
+        /// driven by a real walk/run task rather than dragged, so it animates.
+        /// </summary>
+        void Apply(PlayerState state, double nowSeconds);
 
         /// <summary>
         /// Milestone 2. While seated the ped rides in a remote vehicle proxy, so its own
