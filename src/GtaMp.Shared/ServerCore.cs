@@ -156,6 +156,9 @@ namespace GtaMp.Shared
                 case PacketType.StateUpdate:
                     return HandleState(connection, data, nowSeconds);
 
+                case PacketType.Damage:
+                    return HandleDamage(connection, data, nowSeconds);
+
                 case PacketType.Ping:
                     return HandlePing(connection, data);
 
@@ -386,6 +389,45 @@ namespace GtaMp.Shared
             }
 
             return messages;
+        }
+
+        /// <summary>
+        /// Milestone 4. Forwards a hit to the player it was addressed to. The server does
+        /// not judge whether the hit was real; it only checks that the victim exists and
+        /// that the sender is not claiming to have damaged themselves.
+        /// </summary>
+        private IReadOnlyList<OutboundMessage> HandleDamage(ServerConnection connection, byte[] data, double nowSeconds)
+        {
+            DamagePacket damage;
+            if (!PacketCodec.TryDecodeDamage(data, out damage))
+            {
+                LogMessage("Connection " + connection.ConnectionId + ": malformed damage packet");
+                return Empty();
+            }
+
+            if (damage.VictimPlayerId == connection.PlayerId)
+            {
+                return Empty();
+            }
+
+            foreach (ServerConnection other in _players.Values)
+            {
+                if (!other.Handshaken || other.PlayerId != damage.VictimPlayerId)
+                {
+                    continue;
+                }
+
+                return new[]
+                {
+                    new OutboundMessage(
+                        other.ConnectionId,
+                        data,
+                        PacketDelivery.ReliableOrdered,
+                        false)
+                };
+            }
+
+            return Empty();
         }
 
         private IReadOnlyList<OutboundMessage> HandlePing(ServerConnection connection, byte[] data)

@@ -47,7 +47,13 @@ namespace GtaMp.Shared
         PlayerJoined = 4,
         PlayerLeft = 5,
         Ping = 6,
-        Pong = 7
+        Pong = 7,
+
+        /// <summary>
+        /// Milestone 4. Sent by the player who landed a hit, routed by the server to the
+        /// player who was hit. The victim stays authoritative over their own health.
+        /// </summary>
+        Damage = 8
     }
 
     public static class Protocol
@@ -65,6 +71,13 @@ namespace GtaMp.Shared
         public const int MaxDisplayNameBytes = 32;
         public const int MaxReasonBytes = 128;
         public const int MaxPacketBytes = 512;
+
+        /// <summary>
+        /// Milestone 4. Largest single hit a client will apply from a Damage packet, and
+        /// the largest a sender is allowed to report. Story-mode weapons top out well
+        /// below this; the clamp only exists so a malicious peer cannot one-shot.
+        /// </summary>
+        public const int MaxDamagePerHit = 250;
 
         public const double DefaultStateSendHz = 25.0;
         public const double DefaultInterpolationDelaySeconds = 0.100;

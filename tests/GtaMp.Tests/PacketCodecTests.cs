@@ -172,6 +172,45 @@ namespace GtaMp.Tests
         }
 
         [Fact]
+        public void DamagePacket_RoundTrips()
+        {
+            DamagePacket original = new DamagePacket
+            {
+                VictimPlayerId = 7,
+                WeaponHash = 0x1B06D571,
+                Amount = 42
+            };
+
+            DamagePacket decoded;
+            Assert.True(PacketCodec.TryDecodeDamage(PacketCodec.EncodeDamage(original), out decoded));
+            Assert.Equal(original.VictimPlayerId, decoded.VictimPlayerId);
+            Assert.Equal(original.WeaponHash, decoded.WeaponHash);
+            Assert.Equal(original.Amount, decoded.Amount);
+        }
+
+        [Fact]
+        public void DamagePacket_RejectsTruncated()
+        {
+            byte[] full = PacketCodec.EncodeDamage(new DamagePacket
+            {
+                VictimPlayerId = 7,
+                WeaponHash = 0x1B06D571,
+                Amount = 42
+            });
+
+            for (int cut = 0; cut < full.Length; cut++)
+            {
+                byte[] trimmed = new byte[cut];
+                Array.Copy(full, trimmed, cut);
+                DamagePacket decoded;
+                if (cut < 7)
+                {
+                    Assert.False(PacketCodec.TryDecodeDamage(trimmed, out decoded));
+                }
+            }
+        }
+
+        [Fact]
         public void StateUpdate_VehicleBlockFollowedByNothing_StillDecodesWithPedModel()
         {
             // The ped model is appended after the optional vehicle block; both present.

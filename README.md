@@ -1,4 +1,4 @@
-# GTA V Story Mode Multiplayer — Milestone 3
+# GTA V Story Mode Multiplayer — Milestone 4
 
 A small, from-scratch multiplayer mod for **GTA V story mode** with a shared
 protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
@@ -8,11 +8,8 @@ protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
 > services, or `NETWORK_*` natives. Do not load it in GTA Online.
 
 Milestone 1 was intentionally small: players saw each other as remote peds.
-Milestone 2 added **remote vehicles**: when a player gets into a car, everyone
-else sees that car driving around with them in it.
-Milestone 3 adds **real character models**: remote players look like the
-protagonist they are actually playing, and switching character with the story
-mode wheel updates them for everyone.
+Milestone 2 added **remote vehicles**, Milestone 3 **real character models**,
+and Milestone 4 **damage**: shooting a remote player actually hurts them.
 
 ## What works
 
@@ -39,6 +36,15 @@ mode wheel updates them for everyone.
   the swap shows up within one state update, and the remote ped is re-seated in
   its car automatically. `RemotePedModel` in `GtaMpClient.ini` is now only a
   fallback for a sender whose model cannot be streamed.
+- **Damage (Milestone 4).** Shooting a remote player's proxy reports a hit to
+  that player, who applies it to their own health. Damage flows
+  shooter-to-victim over a reliable channel, and the victim's own state packet
+  broadcasts the result, so health bars, death and respawn all follow from the
+  victim's client. A hit is measured on a fixed health reservoir inside the
+  proxy and clamped to `Protocol.MaxDamagePerHit`, so a hostile peer cannot
+  one-shot anybody. Death needs no message of its own: the sender's health byte
+  reaching zero makes every other client kill the proxy, and coming back
+  resurrects it.
 - Time-based interpolation ~100 ms behind real time, with bounded velocity
   extrapolation when packets are late.
 - Debug overlay with ping, packet loss, connected player count and player list.
@@ -309,13 +315,17 @@ headless build host.
 
 Verified on the headless build host (no GTA V available):
 
-- All **83** xUnit tests pass.
+- All **92** xUnit tests pass.
 - `GtaMp.Client.dll` builds for `net48` and contains embedded `GtaMp.Shared`
   and `LiteNetLib` resources (Costura).
 - Server and headless client build for `net8.0`.
 - End-to-end relay: one Legacy and one Enhanced headless client connected to
   the real server, each received 190 remote state packets in 8 seconds, both
   exited with code 0.
+- End-to-end damage (Milestone 4): a Shooter headless client reported hits
+  against a Victim on the same server over reliable delivery. The Victim
+  received all 44 damage reports with 0% packet loss and the correct victim
+  id, weapon hash and amount; a third client received none.
 - Published `linux-arm64`, `linux-x64` and `win-x64` server binaries were
   produced; the `linux-arm64` single-file server starts and listens.
 
@@ -323,20 +333,24 @@ Verified on the headless build host (no GTA V available):
 interpolation on screen, Legacy/Enhanced in-game behavior, and Proton. Those
 require the manual checklist above.
 
-## Milestone 3 non-goals
+## Milestone 4 non-goals
 
 - No GTA Online, Rockstar services, or session/peer networking.
+- Damage is **reported, not simulated**. There is no server-side combat
+  validation: a modified client can report bigger hits than it really landed.
+  `Protocol.MaxDamagePerHit` caps the worst case, but this mod has no
+  anti-cheat.
+- Remote proxies do not fire their weapons, so you see no muzzle flash or
+  tracers from the player shooting you - you only feel the result. Syncing
+  weapon fire visuals needs per-shot aim data, which is a later milestone.
 - Remote vehicles are **proxies only**: their transform is driven by the
   sender's snapshot, they have no physics ownership, and passengers other than
   the driver are not animated. A player standing on a remote car's roof is not
   carried by it.
-- No damage, death, weapon-fire or remote animation clips. Movement state is
-  carried in the packet but is not played on remote peds.
 - Only the sender's ped **model** is sent, not its customization. A story-mode
   protagonist is enough to identify a player; online-style custom freemode
   characters would still arrive as the base freemode model.
 - No chat, server browser, accounts, authentication or persistence.
-- No anti-cheat. The connection key is only a lightweight filter.
 
 ## Troubleshooting
 

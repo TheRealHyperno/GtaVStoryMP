@@ -25,6 +25,8 @@ namespace GtaMp.Client
         private readonly IPlayerSource _playerSource;
         private readonly IPedSpawner _pedSpawner;
         private readonly IVehicleSpawner _vehicleSpawner;
+        private readonly IDamageSource _damageSource;
+        private readonly IPlayerDamage _playerDamage;
         private readonly IOverlay _overlay;
         private readonly ClientSession _session;
         private readonly LiteNetClient _net;
@@ -65,6 +67,8 @@ namespace GtaMp.Client
             _playerSource = new ShvdnPlayerSource(_logger.Log);
             _pedSpawner = new ShvdnPedSpawner(_config.RemotePedModel, _logger.Log);
             _vehicleSpawner = new ShvdnVehicleSpawner(_logger.Log);
+            _damageSource = new ShvdnDamageSource();
+            _playerDamage = new ShvdnPlayerDamage(_logger.Log);
             _overlay = new ShvdnOverlay();
 
             _session = new ClientSession(
@@ -83,6 +87,7 @@ namespace GtaMp.Client
             _session.HandshakeCompleted += OnHandshakeCompleted;
             _session.RemotePlayerLeft += OnRemotePlayerLeft;
             _session.ConnectionClosed += OnConnectionClosed;
+            _session.DamageReceived += OnDamageReceived;
 
             _net = new LiteNetClient(_config, _clock, _session, _logger.Log);
 
@@ -108,6 +113,7 @@ namespace GtaMp.Client
                 if (_playerSource.TryGetState(out state))
                 {
                     _session.Update(state);
+                    SendPendingDamage(state.WeaponHash);
                 }
 
                 UpdateRemotePeds();
@@ -367,6 +373,39 @@ namespace GtaMp.Client
         private void OnRemotePlayerLeft(ushort playerId, string reason)
         {
             RemovePed(playerId);
+        }
+
+        /// <summary>
+        /// Milestone 4. Another player reports having hit the local player. Applying it
+        /// here subtracts from our own health, and our next state packet broadcasts the
+        /// result - so death, ragdoll and the health bar all follow from our own client.
+        /// </summary>
+        private void OnDamageReceived(ushort fromPlayerId, uint weaponHash, int amount)
+        {
+            bool applied = _playerDamage.Apply(amount, weaponHash);
+            if (!applied)
+            {
+                _logger.Log(
+                    "Ignored " + amount + " damage from player " + fromPlayerId
+                    + " (dead, in a cutscene, or arriving too fast).");
+            }
+        }
+
+        /// <summary>
+        /// Milestone 4. Report every hit the local player landed this tick.
+        /// </summary>
+        private void SendPendingDamage(uint localWeaponHash)
+        {
+            List<OutgoingDamage> hits = _damageSource.Collect(_peds, localWeaponHash);
+            if (hits == null || hits.Count == 0)
+            {
+                return;
+            }
+
+            for (int i = 0; i < hits.Count; i++)
+            {
+                _session.SendDamage(hits[i].VictimPlayerId, hits[i].WeaponHash, hits[i].Amount);
+            }
         }
 
         private void OnConnectionClosed(string reason)

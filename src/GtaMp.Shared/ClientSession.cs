@@ -58,6 +58,12 @@ namespace GtaMp.Shared
 
         public event Action<RemotePlayer, PlayerState> RemoteStateReceived;
 
+        /// <summary>
+        /// Milestone 4. Raised when another player reports having damaged the local
+        /// player. The receiver decides whether to apply it.
+        /// </summary>
+        public event Action<ushort, uint, int> DamageReceived;
+
         public event Action<string> ConnectionClosed;
 
         public event Action<string> Log;
@@ -186,6 +192,10 @@ namespace GtaMp.Shared
 
                     case PacketType.Pong:
                         HandlePong(data);
+                        break;
+
+                    case PacketType.Damage:
+                        HandleDamage(data);
                         break;
 
                     default:
@@ -399,6 +409,57 @@ namespace GtaMp.Shared
             }
 
             _ping.OnPong(pong.Nonce, _clock.NowSeconds);
+        }
+
+        /// <summary>
+        /// Milestone 4. Report a hit the local player landed on a remote player. Reliable
+        /// ordered, because losing a hit would be far more noticeable than receiving one
+        /// a few milliseconds late. No-op when not handshaken.
+        /// </summary>
+        public void SendDamage(ushort victimPlayerId, uint weaponHash, int amount)
+        {
+            if (!IsHandshaken || victimPlayerId == LocalPlayerId || amount <= 0)
+            {
+                return;
+            }
+
+            if (amount > Protocol.MaxDamagePerHit)
+            {
+                amount = Protocol.MaxDamagePerHit;
+            }
+
+            DamagePacket packet = new DamagePacket
+            {
+                VictimPlayerId = victimPlayerId,
+                WeaponHash = weaponHash,
+                Amount = (ushort)amount
+            };
+
+            Send(PacketCodec.EncodeDamage(packet), PacketDelivery.ReliableOrdered);
+        }
+
+        private void HandleDamage(byte[] data)
+        {
+            DamagePacket damage;
+            if (!PacketCodec.TryDecodeDamage(data, out damage))
+            {
+                LogMessage("Malformed damage packet");
+                return;
+            }
+
+            if (damage.VictimPlayerId != LocalPlayerId)
+            {
+                LogMessage(
+                    "Damage packet was addressed to player " + damage.VictimPlayerId
+                    + " but this client is " + LocalPlayerId + "; ignored");
+                return;
+            }
+
+            Action<ushort, uint, int> handler = DamageReceived;
+            if (handler != null)
+            {
+                handler(damage.VictimPlayerId, damage.WeaponHash, damage.Amount);
+            }
         }
 
         private void ResetForConnect()

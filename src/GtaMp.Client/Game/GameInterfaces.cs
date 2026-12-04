@@ -9,6 +9,36 @@ namespace GtaMp.Client.Game
         bool TryGetState(out PlayerState state);
     }
 
+    /// <summary>A single landed hit, as detected on the shooter's machine (Milestone 4).</summary>
+    public struct OutgoingDamage
+    {
+        public ushort VictimPlayerId;
+        public uint WeaponHash;
+        public int Amount;
+    }
+
+    /// <summary>
+    /// Milestone 4. Detects hits the local player landed on remote ped proxies. The
+    /// shooter's machine is the only one that knows a bullet connected, so it reports the
+    /// hit and the victim decides what it does to their own health.
+    /// </summary>
+    public interface IDamageSource
+    {
+        /// <summary>
+        /// Drains pending hits. Returns an empty list when nothing happened. The local
+        /// player's current weapon is supplied because the game records the hit on the
+        /// proxy but not which of the local player's weapons caused it.
+        /// </summary>
+        List<OutgoingDamage> Collect(IReadOnlyDictionary<ushort, IRemotePed> proxies, uint localWeaponHash);
+    }
+
+    /// <summary>Milestone 4. Applies reported damage to the local player.</summary>
+    public interface IPlayerDamage
+    {
+        /// <summary>Applies damage to the local player, if that is possible right now.</summary>
+        bool Apply(int amount, uint weaponHash);
+    }
+
     /// <summary>Spawns and updates remote peds. Fake implementations can be used in tests.</summary>
     public interface IPedSpawner
     {
@@ -26,6 +56,10 @@ namespace GtaMp.Client.Game
         /// vehicle proxy without leaking SHVDN types through this interface.
         /// </summary>
         int PedHandle { get; }
+
+        /// <summary>Milestone 4. Registers damage the local player just dealt to this proxy.</summary>
+        /// <returns>The damage dealt, or -1 when the proxy was not damaged.</returns>
+        int TakeLocalDamage();
 
         void Apply(PlayerState state);
 

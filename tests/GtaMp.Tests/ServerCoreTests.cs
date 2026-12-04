@@ -273,6 +273,65 @@ namespace GtaMp.Tests
             Assert.Contains("Empty", response.Reason);
         }
 
+        [Fact]
+        public void DamageIsRoutedToTheVictimOnly()
+        {
+            ServerCore server = CreateServer(null);
+            server.OnConnected(1, 0.0);
+            server.OnConnected(2, 0.0);
+            server.OnConnected(3, 0.0);
+            HandshakeBoth(server);
+
+            byte[] packet = PacketCodec.EncodeDamage(new DamagePacket
+            {
+                VictimPlayerId = 2,
+                WeaponHash = 0x1B06D571,
+                Amount = 30
+            });
+
+            IReadOnlyList<OutboundMessage> messages = server.HandlePacket(1, packet, 1.0);
+
+            // Player 2 is the victim; player 3 must not be copied on the hit.
+            Assert.Equal(1, messages.Count);
+            Assert.Equal(2, messages[0].ConnectionId);
+            Assert.False(messages[0].CloseConnection);
+            Assert.Equal(PacketDelivery.ReliableOrdered, messages[0].Delivery);
+        }
+
+        [Fact]
+        public void DamageAddressedToYourselfIsDropped()
+        {
+            ServerCore server = CreateServer(null);
+            server.OnConnected(1, 0.0);
+            HandshakeBoth(server);
+
+            byte[] packet = PacketCodec.EncodeDamage(new DamagePacket
+            {
+                VictimPlayerId = 1,
+                WeaponHash = 0x1B06D571,
+                Amount = 30
+            });
+
+            Assert.Empty(server.HandlePacket(1, packet, 1.0));
+        }
+
+        [Fact]
+        public void DamageToAnUnknownPlayerIsDropped()
+        {
+            ServerCore server = CreateServer(null);
+            server.OnConnected(1, 0.0);
+            HandshakeBoth(server);
+
+            byte[] packet = PacketCodec.EncodeDamage(new DamagePacket
+            {
+                VictimPlayerId = 99,
+                WeaponHash = 0x1B06D571,
+                Amount = 30
+            });
+
+            Assert.Empty(server.HandlePacket(1, packet, 1.0));
+        }
+
         private static ServerCore CreateServer(List<string> logs, int maxPlayers = 32)
         {
             ServerCore server = new ServerCore(new ServerOptions

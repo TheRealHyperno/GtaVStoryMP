@@ -132,16 +132,21 @@ namespace GtaMp.Client.Game
 
                     ped.IsPersistent = true;
                     ped.BlockPermanentEvents = true;
+                    ped.MaxHealth = ShvdnRemotePed.ReservoirHealth;
+                    ped.Health = ShvdnRemotePed.ReservoirHealth;
 
-                    // Remote peds are visual proxies in Milestone 1. Disabling collision
-                    // stops them pushing the local player around; invincibility keeps a
-                    // stray bullet from deleting the proxy until damage events exist.
+                    // Remote peds are visual proxies. Collision stays off so they cannot
+                    // push the local player around. They are deliberately NOT invincible
+                    // any more: Milestone 4 uses them as hit detectors, so a bullet has to
+                    // be able to land on them. Their health is driven by the sender's
+                    // synced state, and a proxy that dies locally is just a corpse until
+                    // the sender's own health comes back.
                     try
                     {
                         Function.Call(Hash.SET_ENTITY_COLLISION, ped, false, false);
-                        Function.Call(Hash.SET_ENTITY_INVINCIBLE, ped, true);
                         Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, ped, false);
                         Function.Call(Hash.SET_PED_CAN_RAGDOLL, ped, false);
+                        Function.Call(Hash.SET_PED_SUFFERS_CRITICAL_HITS, ped, false);
                     }
                     catch (Exception ex)
                     {
@@ -214,8 +219,15 @@ namespace GtaMp.Client.Game
 
         private sealed class ShvdnRemotePed : IRemotePed
         {
+            /// <summary>
+            /// Health the proxy holds between hits so that <c>full - current</c> measures a
+            /// landed hit. Deliberately its own value, unrelated to the sender's health.
+            /// </summary>
+            internal const int ReservoirHealth = 200;
+
             private readonly Ped _ped;
             private bool _seated;
+            private bool _dead;
 
             public ShvdnRemotePed(Ped ped)
             {
@@ -232,6 +244,101 @@ namespace GtaMp.Client.Game
                 get { return IsValid ? _ped.Handle : 0; }
             }
 
+            public int TakeLocalDamage()
+            {
+                if (!IsValid)
+                {
+                    return -1;
+                }
+
+                try
+                {
+                    Ped local = GTA.Game.Player.Character;
+                    if (local == null || !local.Exists())
+                    {
+                        return -1;
+                    }
+
+                    // True from the moment a hit lands until it is explicitly cleared, so
+                    // drain it here rather than letting one bullet report for many frames.
+                    bool damaged;
+                    try
+                    {
+                        damaged = Function.Call<bool>(
+                            Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, _ped, local, false);
+                    }
+                    catch
+                    {
+                        damaged = Function.Call<bool>(
+                            Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, _ped, local);
+                    }
+
+                    if (!damaged)
+                    {
+                        return -1;
+                    }
+
+                    // The proxy keeps a known full reservoir, so the drop measures the hit
+                    // without caring what weapon it was or whether armor was involved.
+                    int amount = ReservoirHealth - _ped.Health;
+                    ClearDamageRecords();
+
+                    // A big enough hit can kill the proxy locally, but the sender's own
+                    // health is what actually decides death, so bring it straight back.
+                    if (_ped.IsDead)
+                    {
+                        _ped.Resurrect();
+                    }
+
+                    try
+                    {
+                        _ped.MaxHealth = ReservoirHealth;
+                        _ped.Health = ReservoirHealth;
+                    }
+                    catch
+                    {
+                        // Health writes can fail on a streaming entity.
+                    }
+
+                    if (amount <= 0)
+                    {
+                        return -1;
+                    }
+
+                    if (amount > Protocol.MaxDamagePerHit)
+                    {
+                        amount = Protocol.MaxDamagePerHit;
+                    }
+
+                    return amount;
+                }
+                catch
+                {
+                    return -1;
+                }
+            }
+
+            private void ClearDamageRecords()
+            {
+                try
+                {
+                    Function.Call(Hash.CLEAR_PED_LAST_WEAPON_DAMAGE, _ped);
+                }
+                catch
+                {
+                    // Older SHVDN builds may not expose the hash; not fatal.
+                }
+
+                try
+                {
+                    Function.Call(Hash.CLEAR_ENTITY_LAST_DAMAGE_ENTITY, _ped);
+                }
+                catch
+                {
+                    // Not fatal either.
+                }
+            }
+
             public void Apply(PlayerState state)
             {
                 if (!IsValid || state == null)
@@ -239,9 +346,11 @@ namespace GtaMp.Client.Game
                     return;
                 }
 
+                SyncDeath(state);
+
                 // Milestone 2: while the ped rides in a remote vehicle proxy the vehicle
                 // owns its transform, so writing position here would fight the car.
-                if (_seated)
+                if (_seated || _dead)
                 {
                     return;
                 }
@@ -258,6 +367,46 @@ namespace GtaMp.Client.Game
                 catch
                 {
                     // A ped can be invalidated by streaming between frames.
+                }
+            }
+
+            /// <summary>
+            /// Milestone 4. Health is already synced from the sender, so death is derived
+            /// rather than messaged: health 0 means the sender died, health above 0 means
+            /// they came back.
+            /// </summary>
+            private void SyncDeath(PlayerState state)
+            {
+                try
+                {
+                    if (state.Health <= 0)
+                    {
+                        if (_dead)
+                        {
+                            return;
+                        }
+
+                        _dead = true;
+                        _ped.Health = 0;
+                        _ped.Kill();
+                        return;
+                    }
+
+                    if (!_dead)
+                    {
+                        return;
+                    }
+
+                    _dead = false;
+                    _ped.Resurrect();
+                    _ped.Health = state.Health;
+                    _ped.MaxHealth = 200;
+                    _ped.Position = ToGta(state.Position);
+                    _ped.Heading = state.Heading;
+                }
+                catch
+                {
+                    // Death/revive natives can fail on a streaming entity.
                 }
             }
 

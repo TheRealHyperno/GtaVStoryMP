@@ -95,6 +95,18 @@ namespace GtaMp.Shared
         public uint Nonce;
     }
 
+    /// <summary>
+    /// Milestone 4. One landed hit. The victim's client decides how to apply it, so a
+    /// hostile sender can at worst report a large number - clamped by
+    /// <see cref="Protocol.MaxDamagePerHit"/> on receipt.
+    /// </summary>
+    public sealed class DamagePacket
+    {
+        public ushort VictimPlayerId;
+        public uint WeaponHash;
+        public ushort Amount;
+    }
+
     public static class PacketCodec
     {
         public static bool TryGetType(byte[] data, out PacketType type)
@@ -365,6 +377,48 @@ namespace GtaMp.Shared
                 }
 
                 packet = new PongPacket { Nonce = nonce };
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static byte[] EncodeDamage(DamagePacket packet)
+        {
+            PacketWriter writer = new PacketWriter(16);
+            writer.WriteByte((byte)PacketType.Damage);
+            writer.WriteUInt16(packet.VictimPlayerId);
+            writer.WriteUInt32(packet.WeaponHash);
+            writer.WriteUInt16(packet.Amount);
+            return writer.ToArray();
+        }
+
+        public static bool TryDecodeDamage(byte[] data, out DamagePacket packet)
+        {
+            packet = null;
+            try
+            {
+                PacketReader reader = new PacketReader(data);
+                byte type;
+                ushort victim;
+                uint weapon;
+                ushort amount;
+                if (!reader.TryReadByte(out type) || type != (byte)PacketType.Damage
+                    || !reader.TryReadUInt16(out victim)
+                    || !reader.TryReadUInt32(out weapon)
+                    || !reader.TryReadUInt16(out amount))
+                {
+                    return false;
+                }
+
+                packet = new DamagePacket
+                {
+                    VictimPlayerId = victim,
+                    WeaponHash = weapon,
+                    Amount = amount
+                };
                 return true;
             }
             catch
