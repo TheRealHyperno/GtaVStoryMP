@@ -1,4 +1,4 @@
-# GTA V Story Mode Multiplayer — Milestone 4
+# GTA V Story Mode Multiplayer — Milestone 5
 
 A small, from-scratch multiplayer mod for **GTA V story mode** with a shared
 protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
@@ -9,7 +9,8 @@ protocol that works on both **Legacy** (`GTA5.exe`) and **Enhanced**
 
 Milestone 1 was intentionally small: players saw each other as remote peds.
 Milestone 2 added **remote vehicles**, Milestone 3 **real character models**,
-and Milestone 4 **damage**: shooting a remote player actually hurts them.
+Milestone 4 **damage**, and Milestone 5 **guns**: the weapon a player is
+holding appears in their hands and you hear them shoot.
 
 ## What works
 
@@ -45,6 +46,15 @@ and Milestone 4 **damage**: shooting a remote player actually hurts them.
   one-shot anybody. Death needs no message of its own: the sender's health byte
   reaching zero makes every other client kill the proxy, and coming back
   resurrects it.
+- **Weapons and gunfire (Milestone 5).** The weapon hash has ridden in the
+  state packet since Milestone 1, so no wire change was needed: the proxy is
+  given the sender's weapon and it appears in their hands, swapping when they
+  swap. While the sender is firing, the proxy plays shots along the direction
+  it is facing using `SHOOT_SINGLE_BULLET_BETWEEN_COORDS` with **zero damage** -
+  which gives the weapon's real gunshot sound, muzzle flash and tracer without
+  doubling up on the damage the shooter already reported. Shot cadence follows
+  the weapon's group, so a pistol is not a machine gun. `RemoteGunfire=false`
+  in `GtaMpClient.ini` silences it.
 - Time-based interpolation ~100 ms behind real time, with bounded velocity
   extrapolation when packets are late.
 - Debug overlay with ping, packet loss, connected player count and player list.
@@ -333,16 +343,23 @@ Verified on the headless build host (no GTA V available):
 interpolation on screen, Legacy/Enhanced in-game behavior, and Proton. Those
 require the manual checklist above.
 
-## Milestone 4 non-goals
+## Milestone 5 non-goals
 
 - No GTA Online, Rockstar services, or session/peer networking.
+- Gunfire is **directional but not aimed**. The protocol carries a ped heading
+  but no aim pitch, so a remote player's tracer is always level even when they
+  are shooting up or down a hill. The sound and flash come from the right
+  place; the tracer line is only approximate.
+- There is no per-shot accuracy: the played shots are cosmetic, and hits are
+  still decided by the shooter's own client reporting damage (Milestone 4).
+  A remote tracer that visually passes through you does nothing on its own.
+- No reload animations, no ammo tracking, no thrown weapons or explosions from
+  remote players, and no drive-by shooting sounds (the sender reports Idle
+  movement while in a vehicle).
 - Damage is **reported, not simulated**. There is no server-side combat
   validation: a modified client can report bigger hits than it really landed.
   `Protocol.MaxDamagePerHit` caps the worst case, but this mod has no
   anti-cheat.
-- Remote proxies do not fire their weapons, so you see no muzzle flash or
-  tracers from the player shooting you - you only feel the result. Syncing
-  weapon fire visuals needs per-shot aim data, which is a later milestone.
 - Remote vehicles are **proxies only**: their transform is driven by the
   sender's snapshot, they have no physics ownership, and passengers other than
   the driver are not animated. A player standing on a remote car's roof is not

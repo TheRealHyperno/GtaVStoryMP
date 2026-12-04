@@ -39,6 +39,22 @@ namespace GtaMp.Client.Game
         bool Apply(int amount, uint weaponHash);
     }
 
+    /// <summary>
+    /// Milestone 5. Keeps a remote ped's weapon on screen and plays its gunfire, so
+    /// fights look and sound like fights instead of people silently flinching.
+    /// </summary>
+    public interface IGunfireSource
+    {
+        /// <summary>
+        /// Drives weapon visuals and gunshot playback for one remote player. A zero
+        /// <paramref name="pedHandle"/> means the proxy does not exist right now.
+        /// </summary>
+        void Update(ushort playerId, int pedHandle, PlayerState state, double nowSeconds);
+
+        /// <summary>Drops the tracked weapon state for a player who left or respawned.</summary>
+        void Forget(ushort playerId);
+    }
+
     /// <summary>Spawns and updates remote peds. Fake implementations can be used in tests.</summary>
     public interface IPedSpawner
     {

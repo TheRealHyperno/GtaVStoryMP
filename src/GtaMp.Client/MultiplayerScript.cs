@@ -27,6 +27,7 @@ namespace GtaMp.Client
         private readonly IVehicleSpawner _vehicleSpawner;
         private readonly IDamageSource _damageSource;
         private readonly IPlayerDamage _playerDamage;
+        private readonly IGunfireSource _gunfire;
         private readonly IOverlay _overlay;
         private readonly ClientSession _session;
         private readonly LiteNetClient _net;
@@ -69,6 +70,7 @@ namespace GtaMp.Client
             _vehicleSpawner = new ShvdnVehicleSpawner(_logger.Log);
             _damageSource = new ShvdnDamageSource();
             _playerDamage = new ShvdnPlayerDamage(_logger.Log);
+            _gunfire = new ShvdnGunfire(_config.RemoteGunfire, _logger.Log);
             _overlay = new ShvdnOverlay();
 
             _session = new ClientSession(
@@ -160,10 +162,13 @@ namespace GtaMp.Client
                 IRemotePed ped = GetOrUpdatePed(player.Id, sampled, now);
                 if (ped == null)
                 {
+                    // No proxy this tick: forget its weapon state so a respawn starts clean.
+                    _gunfire.Forget(player.Id);
                     continue;
                 }
 
                 UpdateRemoteVehicle(player.Id, ped, sampled, now);
+                _gunfire.Update(player.Id, ped.PedHandle, sampled, now);
             }
 
             List<ushort> stale = null;
@@ -424,6 +429,7 @@ namespace GtaMp.Client
                 _pedSpawner.Delete(ped);
             }
 
+            _gunfire.Forget(playerId);
             _pedModels.Remove(playerId);
             _nextSpawnAttempt.Remove(playerId);
             _spawnFailureLogged.Remove(playerId);

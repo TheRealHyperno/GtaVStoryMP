@@ -46,6 +46,7 @@ namespace GtaMp.Tests
             Assert.Equal(25, config.StateSendHz);
             Assert.True(config.ShowDebugOverlay);
             Assert.True(config.RemoteVehicles);
+            Assert.True(config.RemoteGunfire);
             Assert.Equal("a_m_y_skater_01", config.RemotePedModel);
         }
 

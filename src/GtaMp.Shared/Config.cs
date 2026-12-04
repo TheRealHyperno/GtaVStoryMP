@@ -131,6 +131,12 @@ namespace GtaMp.Shared
         public GameVersionPreference GameVersion = GameVersionPreference.Auto;
         public string RemotePedModel = "a_m_y_skater_01";
         public bool RemoteVehicles = true;
+
+        /// <summary>
+        /// Milestone 5. Play the weapon a remote player is holding, including its gunshot
+        /// sound. The gun itself is always equipped; this only controls the shots.
+        /// </summary>
+        public bool RemoteGunfire = true;
         public int InterpolationDelayMs = 100;
         public int MaxExtrapolationMs = 500;
         public int StateSendHz = (int)Protocol.DefaultStateSendHz;
@@ -160,6 +166,7 @@ namespace GtaMp.Shared
             config.MaxExtrapolationMs = Clamp(ini.GetInt("MaxExtrapolationMs", config.MaxExtrapolationMs), 0, 2000);
             config.StateSendHz = Clamp(ini.GetInt("StateSendHz", config.StateSendHz), 1, 60);
             config.RemoteVehicles = ini.GetBool("RemoteVehicles", config.RemoteVehicles);
+            config.RemoteGunfire = ini.GetBool("RemoteGunfire", config.RemoteGunfire);
             config.ShowDebugOverlay = ini.GetBool("ShowDebugOverlay", config.ShowDebugOverlay);
             config.AutoReconnect = ini.GetBool("AutoReconnect", config.AutoReconnect);
             config.ReconnectDelaySeconds = Clamp(ini.GetInt("ReconnectDelaySeconds", config.ReconnectDelaySeconds), 1, 60);
@@ -205,6 +212,10 @@ namespace GtaMp.Shared
             builder.AppendLine("; Spawn the vehicle a remote player is driving. Turn this off if a");
             builder.AppendLine("; remote car misbehaves; the wire format already carries it either way.");
             builder.AppendLine("RemoteVehicles=true");
+            builder.AppendLine();
+            builder.AppendLine("; Play the gunshot sound and tracer when a remote player fires. The");
+            builder.AppendLine("; weapon in their hands is always equipped either way.");
+            builder.AppendLine("RemoteGunfire=true");
             builder.AppendLine();
             builder.AppendLine("; Render remote players this many milliseconds in the past.");
             builder.AppendLine("InterpolationDelayMs=100");
