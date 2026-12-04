@@ -135,16 +135,16 @@ namespace GtaMp.Client.Game
                     ped.MaxHealth = ShvdnRemotePed.ReservoirHealth;
                     ped.Health = ShvdnRemotePed.ReservoirHealth;
 
-                    // Remote peds are visual proxies. Collision stays off so they cannot
-                    // push the local player around. They are deliberately NOT invincible
-                    // any more: Milestone 4 uses them as hit detectors, so a bullet has to
-                    // be able to land on them. Their health is driven by the sender's
-                    // synced state, and a proxy that dies locally is just a corpse until
-                    // the sender's own health comes back.
+                    // Remote peds are now combat targets, not just visuals, so they have
+                    // to be solid and aimable: with collision off, bullets pass straight
+                    // through them, and CAN_BE_TARGETTED off meant aim assist could never
+                    // lock on. Both were Milestone 1 placeholders from before damage
+                    // existed. The cost is that a proxy can shove the local player, but
+                    // the authoritative position write corrects that every frame.
                     try
                     {
-                        Function.Call(Hash.SET_ENTITY_COLLISION, ped, false, false);
-                        Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, ped, false);
+                        Function.Call(Hash.SET_ENTITY_COLLISION, ped, true, false);
+                        Function.Call(Hash.SET_PED_CAN_BE_TARGETTED, ped, true);
                         Function.Call(Hash.SET_PED_CAN_RAGDOLL, ped, false);
                         Function.Call(Hash.SET_PED_SUFFERS_CRITICAL_HITS, ped, false);
                     }
