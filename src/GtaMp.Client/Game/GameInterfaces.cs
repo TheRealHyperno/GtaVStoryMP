@@ -67,6 +67,22 @@ namespace GtaMp.Client.Game
         void Apply(int minuteOfDay, byte weatherId);
     }
 
+    /// <summary>
+    /// Milestone 7. Spawns local police to chase a remote player's proxy while that
+    /// player is wanted.
+    /// </summary>
+    public interface IPoliceResponse
+    {
+        /// <summary>
+        /// Keeps the response sized to <paramref name="wantedLevel"/> and pointed at the
+        /// proxy. A zero <paramref name="pedHandle"/> means the proxy is mid-respawn.
+        /// </summary>
+        void Update(ushort playerId, int pedHandle, byte wantedLevel, double nowSeconds);
+
+        /// <summary>Tears the response down when the player leaves or is no longer wanted.</summary>
+        void Forget(ushort playerId);
+    }
+
     /// <summary>Spawns and updates remote peds. Fake implementations can be used in tests.</summary>
     public interface IPedSpawner
     {

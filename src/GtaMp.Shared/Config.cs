@@ -142,6 +142,13 @@ namespace GtaMp.Shared
         /// Milestone 6. Share time of day and weather, owned by whoever joined first.
         /// </summary>
         public bool RemoteWorld = true;
+
+        /// <summary>
+        /// Milestone 7. Spawn local police to chase a remote player's proxy while that
+        /// player is wanted. The wanted player still only takes the damage their own
+        /// vanilla officers deal them.
+        /// </summary>
+        public bool RemotePolice = true;
         public int InterpolationDelayMs = 100;
         public int MaxExtrapolationMs = 500;
         public int StateSendHz = (int)Protocol.DefaultStateSendHz;
@@ -173,6 +180,7 @@ namespace GtaMp.Shared
             config.RemoteVehicles = ini.GetBool("RemoteVehicles", config.RemoteVehicles);
             config.RemoteGunfire = ini.GetBool("RemoteGunfire", config.RemoteGunfire);
             config.RemoteWorld = ini.GetBool("RemoteWorld", config.RemoteWorld);
+            config.RemotePolice = ini.GetBool("RemotePolice", config.RemotePolice);
             config.ShowDebugOverlay = ini.GetBool("ShowDebugOverlay", config.ShowDebugOverlay);
             config.AutoReconnect = ini.GetBool("AutoReconnect", config.AutoReconnect);
             config.ReconnectDelaySeconds = Clamp(ini.GetInt("ReconnectDelaySeconds", config.ReconnectDelaySeconds), 1, 60);
@@ -225,6 +233,9 @@ namespace GtaMp.Shared
             builder.AppendLine();
             builder.AppendLine("; Share time of day and weather. Whoever joined first owns them.");
             builder.AppendLine("RemoteWorld=true");
+            builder.AppendLine();
+            builder.AppendLine("; Spawn local police to chase a remote player while they are wanted.");
+            builder.AppendLine("RemotePolice=true");
             builder.AppendLine();
             builder.AppendLine("; Render remote players this many milliseconds in the past.");
             builder.AppendLine("InterpolationDelayMs=100");

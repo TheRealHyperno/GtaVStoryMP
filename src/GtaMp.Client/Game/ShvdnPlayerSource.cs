@@ -53,6 +53,18 @@ namespace GtaMp.Client.Game
                     result.PedModel = 0;
                 }
 
+                // Milestone 7: other machines spawn their own police to chase this proxy,
+                // so the wanted level has to travel with it.
+                try
+                {
+                    int wanted = GTA.Game.Player.Wanted.WantedLevel;
+                    result.WantedLevel = (byte)(wanted < 0 ? 0 : (wanted > 5 ? 5 : wanted));
+                }
+                catch
+                {
+                    result.WantedLevel = 0;
+                }
+
                 bool inVehicle = false;
                 Vehicle vehicle = null;
                 try

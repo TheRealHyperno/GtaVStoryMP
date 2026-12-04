@@ -23,6 +23,13 @@ namespace GtaMp.Shared
         /// </summary>
         public uint PedModel;
 
+        /// <summary>
+        /// Milestone 7. The sender's wanted level, 0-5. Receivers spawn their own police
+        /// to chase that player's proxy with it - cops are spawned entities, so they are
+        /// recreated per machine rather than streamed.
+        /// </summary>
+        public byte WantedLevel;
+
         public bool InVehicle;
         public uint VehicleModel;
         public byte SeatIndex;
@@ -42,6 +49,7 @@ namespace GtaMp.Shared
                 Movement = Movement,
                 WeaponHash = WeaponHash,
                 PedModel = PedModel,
+                WantedLevel = WantedLevel,
                 InVehicle = InVehicle,
                 VehicleModel = VehicleModel,
                 SeatIndex = SeatIndex,
@@ -498,6 +506,12 @@ namespace GtaMp.Shared
                 flags |= 2;
             }
 
+            // Bit 3 marks the appended wanted level (Milestone 7).
+            if (state.WantedLevel != 0)
+            {
+                flags |= 4;
+            }
+
             writer.WriteByte(flags);
             writer.WriteByte((byte)state.Movement);
             writer.WriteUInt16(state.Sequence);
@@ -519,6 +533,11 @@ namespace GtaMp.Shared
             if ((flags & 2) != 0)
             {
                 writer.WriteUInt32(state.PedModel);
+            }
+
+            if ((flags & 4) != 0)
+            {
+                writer.WriteByte(state.WantedLevel);
             }
         }
 
@@ -591,6 +610,18 @@ namespace GtaMp.Shared
                 }
 
                 result.PedModel = pedModel;
+            }
+
+            if ((flags & 4) != 0)
+            {
+                byte wanted;
+                if (!reader.TryReadByte(out wanted))
+                {
+                    state = null;
+                    return false;
+                }
+
+                result.WantedLevel = wanted > 5 ? (byte)5 : wanted;
             }
 
             if ((int)result.Movement > (int)MovementState.Shoot)

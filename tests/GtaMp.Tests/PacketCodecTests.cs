@@ -211,6 +211,25 @@ namespace GtaMp.Tests
         }
 
         [Fact]
+        public void StateUpdate_WantedLevel_RoundTripsAndClamps()
+        {
+            PlayerState original = TestData.State();
+            original.WantedLevel = 4;
+
+            StateUpdate decoded;
+            Assert.True(PacketCodec.TryDecodeStateUpdate(
+                PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 6, State = original }), out decoded));
+            Assert.Equal(4, decoded.State.WantedLevel);
+
+            // The receiver clamps to the real 0-5 wanted scale.
+            PlayerState absurd = TestData.State();
+            absurd.WantedLevel = 200;
+            Assert.True(PacketCodec.TryDecodeStateUpdate(
+                PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 6, State = absurd }), out decoded));
+            Assert.Equal(5, decoded.State.WantedLevel);
+        }
+
+        [Fact]
         public void WorldState_RoundTrips()
         {
             WorldStatePacket original = new WorldStatePacket

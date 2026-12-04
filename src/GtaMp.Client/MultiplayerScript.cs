@@ -29,6 +29,7 @@ namespace GtaMp.Client
         private readonly IPlayerDamage _playerDamage;
         private readonly IGunfireSource _gunfire;
         private readonly IWorldState _worldState;
+        private readonly IPoliceResponse _police;
         private readonly IOverlay _overlay;
         private readonly ClientSession _session;
         private readonly LiteNetClient _net;
@@ -77,6 +78,7 @@ namespace GtaMp.Client
             _playerDamage = new ShvdnPlayerDamage(_logger.Log);
             _gunfire = new ShvdnGunfire(_config.RemoteGunfire, _logger.Log);
             _worldState = new ShvdnWorldState(_logger.Log);
+            _police = new ShvdnPoliceResponse(_logger.Log);
             _overlay = new ShvdnOverlay();
 
             _session = new ClientSession(
@@ -177,6 +179,16 @@ namespace GtaMp.Client
 
                 UpdateRemoteVehicle(player.Id, ped, sampled, now);
                 _gunfire.Update(player.Id, ped.PedHandle, sampled, now);
+
+                // Milestone 7: police hunt this proxy while its player is wanted.
+                if (_config.RemotePolice)
+                {
+                    _police.Update(player.Id, ped.PedHandle, sampled.WantedLevel, now);
+                }
+                else
+                {
+                    _police.Forget(player.Id);
+                }
             }
 
             List<ushort> stale = null;
@@ -497,6 +509,7 @@ namespace GtaMp.Client
             }
 
             _gunfire.Forget(playerId);
+            _police.Forget(playerId);
             _pedModels.Remove(playerId);
             _nextSpawnAttempt.Remove(playerId);
             _spawnFailureLogged.Remove(playerId);
