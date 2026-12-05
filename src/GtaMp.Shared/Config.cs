@@ -149,6 +149,18 @@ namespace GtaMp.Shared
         /// vanilla officers deal them.
         /// </summary>
         public bool RemotePolice = true;
+
+        /// <summary>
+        /// Milestone 8. Share explosions this world produces, and replay other players'
+        /// with zero damage.
+        /// </summary>
+        public bool RemoteExplosions = true;
+
+        /// <summary>Milestone 8. Draw a remote player's name above their proxy.</summary>
+        public bool ShowNameplates = true;
+
+        /// <summary>Milestone 8. Show chat. Press T to type.</summary>
+        public bool ShowChat = true;
         public int InterpolationDelayMs = 100;
         public int MaxExtrapolationMs = 500;
         public int StateSendHz = (int)Protocol.DefaultStateSendHz;
@@ -181,6 +193,9 @@ namespace GtaMp.Shared
             config.RemoteGunfire = ini.GetBool("RemoteGunfire", config.RemoteGunfire);
             config.RemoteWorld = ini.GetBool("RemoteWorld", config.RemoteWorld);
             config.RemotePolice = ini.GetBool("RemotePolice", config.RemotePolice);
+            config.RemoteExplosions = ini.GetBool("RemoteExplosions", config.RemoteExplosions);
+            config.ShowNameplates = ini.GetBool("ShowNameplates", config.ShowNameplates);
+            config.ShowChat = ini.GetBool("ShowChat", config.ShowChat);
             config.ShowDebugOverlay = ini.GetBool("ShowDebugOverlay", config.ShowDebugOverlay);
             config.AutoReconnect = ini.GetBool("AutoReconnect", config.AutoReconnect);
             config.ReconnectDelaySeconds = Clamp(ini.GetInt("ReconnectDelaySeconds", config.ReconnectDelaySeconds), 1, 60);
@@ -236,6 +251,11 @@ namespace GtaMp.Shared
             builder.AppendLine();
             builder.AppendLine("; Spawn local police to chase a remote player while they are wanted.");
             builder.AppendLine("RemotePolice=true");
+            builder.AppendLine();
+            builder.AppendLine("; Share explosions, and draw names above remote players.");
+            builder.AppendLine("RemoteExplosions=true");
+            builder.AppendLine("ShowNameplates=true");
+            builder.AppendLine("ShowChat=true");
             builder.AppendLine();
             builder.AppendLine("; Render remote players this many milliseconds in the past.");
             builder.AppendLine("InterpolationDelayMs=100");

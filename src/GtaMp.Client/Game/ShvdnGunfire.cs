@@ -78,7 +78,7 @@ namespace GtaMp.Client.Game
                 return;
             }
 
-            FireShot(pedHandle, weapon);
+            FireShot(pedHandle, weapon, state.AimPitch);
             _nextShotAt[playerId] = nowSeconds + interval;
         }
 
@@ -145,18 +145,33 @@ namespace GtaMp.Client.Game
             _equipped.Remove(playerId);
         }
 
-        private void FireShot(int pedHandle, uint weapon)
+        private void FireShot(int pedHandle, uint weapon, float aimPitch)
         {
             try
             {
                 GtaVec3 origin = Function.Call<GtaVec3>(Hash.GET_ENTITY_COORDS, pedHandle, false);
                 GtaVec3 forward = Function.Call<GtaVec3>(Hash.GET_ENTITY_FORWARD_VECTOR, pedHandle);
 
-                // Waist height, just in front of the ped, out to MaxBulletRange. There is
-                // no aim pitch in the protocol yet, so the tracer is always level.
+                // Waist height, just in front of the ped, out to MaxBulletRange. The
+                // heading gives the horizontal and the synced aim pitch the vertical, so
+                // the tracer finally points where the sender is pointing.
                 GtaVec3 from = origin + forward * 0.5f;
                 from.Z += 0.35f;
-                GtaVec3 to = from + forward * MaxBulletRange;
+
+                GtaVec3 direction = new GtaVec3(forward.X, forward.Y, 0f);
+                if (direction.Length() < 0.001f)
+                {
+                    direction = new GtaVec3(0f, 1f, 0f);
+                }
+
+                direction.Normalize();
+                float radians = aimPitch * (float)Math.PI / 180f;
+                direction = new GtaVec3(
+                    direction.X * (float)Math.Cos(radians),
+                    direction.Y * (float)Math.Cos(radians),
+                    (float)Math.Sin(radians));
+
+                GtaVec3 to = from + direction * MaxBulletRange;
 
                 // Zero damage on purpose: the real hit is reported by the shooter's own
                 // client and applied by the victim. This shot is sound, flash and tracer.

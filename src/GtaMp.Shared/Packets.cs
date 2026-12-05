@@ -30,6 +30,13 @@ namespace GtaMp.Shared
         /// </summary>
         public byte WantedLevel;
 
+        /// <summary>
+        /// Milestone 8. Aim pitch in degrees, -90 (straight down) to +90 (straight up).
+        /// Heading already gives the horizontal, so together they are a full aim
+        /// direction - which is what makes remote tracers point where the sender points.
+        /// </summary>
+        public float AimPitch;
+
         public bool InVehicle;
         public uint VehicleModel;
         public byte SeatIndex;
@@ -125,6 +132,24 @@ namespace GtaMp.Shared
         public ushort MinuteOfDay;
         /// <summary>Index into the client's fixed weather name table.</summary>
         public byte WeatherId;
+    }
+
+    /// <summary>Milestone 8. One line of chat from a player.</summary>
+    public sealed class ChatPacket
+    {
+        public ushort PlayerId;
+        public string Message;
+    }
+
+    /// <summary>
+    /// Milestone 8. An explosion the sender's world produced. The receiver plays it with
+    /// zero damage, so a shared explosion is seen and heard but only ever hurts the
+    /// people the sender's own world actually damaged.
+    /// </summary>
+    public sealed class ExplosionPacket
+    {
+        public byte ExplosionType;
+        public Vec3 Position;
     }
 
     public static class PacketCodec
@@ -485,6 +510,82 @@ namespace GtaMp.Shared
             }
         }
 
+        public static byte[] EncodeChat(ChatPacket packet)
+        {
+            PacketWriter writer = new PacketWriter(16 + Protocol.MaxChatBytes);
+            writer.WriteByte((byte)PacketType.Chat);
+            writer.WriteUInt16(packet.PlayerId);
+            writer.WriteString(packet.Message, Protocol.MaxChatBytes);
+            return writer.ToArray();
+        }
+
+        public static bool TryDecodeChat(byte[] data, out ChatPacket packet)
+        {
+            packet = null;
+            try
+            {
+                PacketReader reader = new PacketReader(data);
+                byte type;
+                ushort playerId;
+                string message;
+                if (!reader.TryReadByte(out type) || type != (byte)PacketType.Chat
+                    || !reader.TryReadUInt16(out playerId)
+                    || !reader.TryReadString(Protocol.MaxChatBytes, out message))
+                {
+                    return false;
+                }
+
+                packet = new ChatPacket
+                {
+                    PlayerId = playerId,
+                    Message = message ?? string.Empty
+                };
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static byte[] EncodeExplosion(ExplosionPacket packet)
+        {
+            PacketWriter writer = new PacketWriter(24);
+            writer.WriteByte((byte)PacketType.Explosion);
+            writer.WriteByte(packet.ExplosionType);
+            Quantization.WritePosition(writer, packet.Position);
+            return writer.ToArray();
+        }
+
+        public static bool TryDecodeExplosion(byte[] data, out ExplosionPacket packet)
+        {
+            packet = null;
+            try
+            {
+                PacketReader reader = new PacketReader(data);
+                byte type;
+                byte explosionType;
+                Vec3 position;
+                if (!reader.TryReadByte(out type) || type != (byte)PacketType.Explosion
+                    || !reader.TryReadByte(out explosionType)
+                    || !Quantization.TryReadPosition(reader, out position))
+                {
+                    return false;
+                }
+
+                packet = new ExplosionPacket
+                {
+                    ExplosionType = explosionType,
+                    Position = position
+                };
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static void WriteState(PacketWriter writer, PlayerState state)
         {
             if (state == null)
@@ -510,6 +611,12 @@ namespace GtaMp.Shared
             if (state.WantedLevel != 0)
             {
                 flags |= 4;
+            }
+
+            // Bit 4 marks the appended aim pitch (Milestone 8).
+            if (state.AimPitch != 0f)
+            {
+                flags |= 8;
             }
 
             writer.WriteByte(flags);
@@ -538,6 +645,13 @@ namespace GtaMp.Shared
             if ((flags & 4) != 0)
             {
                 writer.WriteByte(state.WantedLevel);
+            }
+
+            // Pitch is stored -90..+90, shifted into 0..180 so the existing angle
+            // quantizer can be reused without a second code path.
+            if ((flags & 8) != 0)
+            {
+                writer.WriteUInt16(Quantization.QuantizeAngle(state.AimPitch + 90f));
             }
         }
 
@@ -622,6 +736,18 @@ namespace GtaMp.Shared
                 }
 
                 result.WantedLevel = wanted > 5 ? (byte)5 : wanted;
+            }
+
+            if ((flags & 8) != 0)
+            {
+                ushort pitch;
+                if (!reader.TryReadUInt16(out pitch))
+                {
+                    state = null;
+                    return false;
+                }
+
+                result.AimPitch = Quantization.DequantizeAngle(pitch) - 90f;
             }
 
             if ((int)result.Movement > (int)MovementState.Shoot)

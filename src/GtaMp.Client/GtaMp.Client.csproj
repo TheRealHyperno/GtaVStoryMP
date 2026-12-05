@@ -15,6 +15,7 @@
       <HintPath>../../refs/ScriptHookVDotNet3.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="System.Windows.Forms" />
     <None Update="GtaMpClient.ini" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

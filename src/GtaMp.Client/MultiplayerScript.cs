@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Windows.Forms;
 using GTA;
+using GTA.Native;
 using GtaMp.Client.Game;
 using GtaMp.Client.Net;
 using GtaMp.Shared;
@@ -30,6 +32,9 @@ namespace GtaMp.Client
         private readonly IGunfireSource _gunfire;
         private readonly IWorldState _worldState;
         private readonly IPoliceResponse _police;
+        private readonly IChat _chat;
+        private readonly INameplates _nameplates;
+        private readonly IExplosionDetector _explosionDetector;
         private readonly IOverlay _overlay;
         private readonly ClientSession _session;
         private readonly LiteNetClient _net;
@@ -79,6 +84,9 @@ namespace GtaMp.Client
             _gunfire = new ShvdnGunfire(_config.RemoteGunfire, _logger.Log);
             _worldState = new ShvdnWorldState(_logger.Log);
             _police = new ShvdnPoliceResponse(_logger.Log);
+            _chat = new ShvdnChat(_logger.Log);
+            _nameplates = new ShvdnNameplates();
+            _explosionDetector = new ShvdnExplosionDetector(_logger.Log);
             _overlay = new ShvdnOverlay();
 
             _session = new ClientSession(
@@ -99,6 +107,10 @@ namespace GtaMp.Client
             _session.ConnectionClosed += OnConnectionClosed;
             _session.DamageReceived += OnDamageReceived;
             _session.WorldStateReceived += OnWorldStateReceived;
+            _session.ChatReceived += OnChatReceived;
+            _session.ExplosionReceived += OnExplosionReceived;
+
+            KeyDown += OnKeyDown;
 
             _net = new LiteNetClient(_config, _clock, _session, _logger.Log);
 
@@ -125,10 +137,24 @@ namespace GtaMp.Client
                 {
                     _session.Update(state);
                     SendPendingDamage(state.WeaponHash);
+                    SendPendingExplosions();
                 }
 
                 UpdateRemotePeds();
                 SendWorldStateIfOwner(_clock.NowSeconds);
+
+                if (_config.ShowNameplates)
+                {
+                    _nameplates.Draw(_peds, _session.Players);
+                }
+            }
+
+            // Chat draws whether connected or not, so you can still see the prompt.
+            string chatMessage = _chat.Update(_clock.NowSeconds);
+            if (chatMessage != null)
+            {
+                _session.SendChat(chatMessage);
+                _chat.AddLocalLine(_config.PlayerName, chatMessage);
             }
             else if (_peds.Count > 0)
             {
@@ -490,6 +516,68 @@ namespace GtaMp.Client
             }
 
             _worldState.Apply(world.MinuteOfDay, world.WeatherId);
+        }
+
+        private void OnChatReceived(ChatPacket chat)
+        {
+            RemotePlayer sender;
+            string name = _session.Players.TryGetValue(chat.PlayerId, out sender)
+                ? sender.DisplayName
+                : "Player " + chat.PlayerId;
+
+            _chat.AddLine(name, chat.Message);
+        }
+
+        private void OnExplosionReceived(ExplosionPacket explosion)
+        {
+            if (!_config.RemoteExplosions)
+            {
+                return;
+            }
+
+            try
+            {
+                // Zero damage scale: the sender's world is the only one that decided what
+                // the blast actually hurt, so this is seen and heard but never hits twice.
+                Function.Call(Hash.ADD_EXPLOSION,
+                    explosion.Position.X, explosion.Position.Y, explosion.Position.Z,
+                    explosion.ExplosionType, 0f, true, false, 0f);
+            }
+            catch
+            {
+                // Cosmetic; never break the tick on a replayed effect.
+            }
+        }
+
+        /// <summary>
+        /// Milestone 8. Share explosions this world produced, so other players see the
+        /// car you blew up instead of just hearing about it afterwards.
+        /// </summary>
+        private void SendPendingExplosions()
+        {
+            if (!_config.RemoteExplosions)
+            {
+                return;
+            }
+
+            List<ExplosionPacket> explosions = _explosionDetector.Collect();
+            if (explosions == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < explosions.Count; i++)
+            {
+                _session.SendExplosion(explosions[i].ExplosionType, explosions[i].Position);
+            }
+        }
+
+        private void OnKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.T && !_chat.IsTyping)
+            {
+                _chat.Open();
+            }
         }
 
         private void OnConnectionClosed(string reason)

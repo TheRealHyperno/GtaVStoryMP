@@ -67,6 +67,12 @@ animations** plus a **shared clock and weather**.
   and broadcasts every 5 seconds, so a session cannot end up with two clients
   arguing about whether it is raining. `RemoteWorld=false` in
   `GtaMpClient.ini` opts out.
+- **Police response (Milestone 7).** A player's wanted level now rides in the
+  state packet, and every other machine spawns its own officers and cruisers to
+  chase that player's proxy with sirens on. They retarget every couple of
+  seconds and reinforce from off-screen when the fight leaves them behind, and
+  they stand down when the stars clear. `RemotePolice=false` in
+  `GtaMpClient.ini` turns it off.
 - Time-based interpolation ~100 ms behind real time, with bounded velocity
   extrapolation when packets are late.
 - Debug overlay with ping, packet loss, connected player count and player list.
@@ -355,13 +361,15 @@ Verified on the headless build host (no GTA V available):
 interpolation on screen, Legacy/Enhanced in-game behavior, and Proton. Those
 require the manual checklist above.
 
-## Milestone 6 non-goals
+## Milestone 7 non-goals
 
 - No GTA Online, Rockstar services, or session/peer networking.
-- **The world is still per-player.** Only clock and weather are shared.
-  NPCs, traffic, cops, wanted level and explosions stay local, because those
-  are streamed entities with ownership, not values to copy - sharing them is a
-  different architecture, not a packet.
+- **The world is still per-player, and police are theatre.** Remote officers
+  chase the proxy in your world, but they are *your* world's officers: the
+  wanted player takes the damage from their own vanilla cops, exactly once.
+  Reporting remote officers' hits too would double-count. Cops, NPCs, traffic
+  and explosions are streamed entities with ownership - not values to copy -
+  so they are recreated per machine rather than synced.
 - Locomotion is **task-driven, not mocap-synced**. The proxy plays the right
   walk/run/sprint clip from the movement state, but not the sender's exact
   stride, and there is no jump, fall, swim or climb animation. A remote player

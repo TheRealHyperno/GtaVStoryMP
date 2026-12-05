@@ -83,6 +83,46 @@ namespace GtaMp.Client.Game
         void Forget(ushort playerId);
     }
 
+    /// <summary>
+    /// Milestone 8. Chat: text entry, history and rendering.
+    /// </summary>
+    public interface IChat
+    {
+        bool IsTyping { get; }
+
+        /// <summary>Opens the text entry keyboard.</summary>
+        void Open();
+
+        /// <summary>
+        /// Polls input and draws history. Returns the message to send, or null.
+        /// </summary>
+        string Update(double nowSeconds);
+
+        /// <summary>Adds a received line to the history.</summary>
+        void AddLine(string senderName, string message);
+
+        /// <summary>Adds a line the local player just said, so it echoes locally too.</summary>
+        void AddLocalLine(string senderName, string message);
+    }
+
+    /// <summary>
+    /// Milestone 8. Draws a player's name above their proxy.
+    /// </summary>
+    public interface INameplates
+    {
+        void Draw(IReadOnlyDictionary<ushort, IRemotePed> proxies,
+                  IReadOnlyDictionary<ushort, RemotePlayer> players);
+    }
+
+    /// <summary>
+    /// Milestone 8. Detects explosions in this world so they can be shared.
+    /// </summary>
+    public interface IExplosionDetector
+    {
+        /// <summary>Drains detected explosions. Returns an empty list when none.</summary>
+        List<ExplosionPacket> Collect();
+    }
+
     /// <summary>Spawns and updates remote peds. Fake implementations can be used in tests.</summary>
     public interface IPedSpawner
     {

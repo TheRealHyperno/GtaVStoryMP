@@ -59,7 +59,18 @@ namespace GtaMp.Shared
         /// Milestone 6. Broadcast by whichever client currently owns the shared clock and
         /// weather, so everybody stands in the same time of day and the same weather.
         /// </summary>
-        WorldState = 9
+        WorldState = 9,
+
+        /// <summary>
+        /// Milestone 8. An explosion in the sender's world, replayed visually on every
+        /// other machine with zero damage.
+        /// </summary>
+        Explosion = 10,
+
+        /// <summary>
+        /// Milestone 8. One line of chat from a player, relayed to everybody.
+        /// </summary>
+        Chat = 11
     }
 
     public static class Protocol
@@ -76,6 +87,7 @@ namespace GtaMp.Shared
 
         public const int MaxDisplayNameBytes = 32;
         public const int MaxReasonBytes = 128;
+        public const int MaxChatBytes = 96;
         public const int MaxPacketBytes = 512;
 
         /// <summary>

@@ -72,6 +72,12 @@ namespace GtaMp.Shared
         /// </summary>
         public event Action<WorldStatePacket> WorldStateReceived;
 
+        /// <summary>Milestone 8. Chat from another player.</summary>
+        public event Action<ChatPacket> ChatReceived;
+
+        /// <summary>Milestone 8. An explosion in another player's world.</summary>
+        public event Action<ExplosionPacket> ExplosionReceived;
+
         public event Action<string> Log;
 
         public ushort LocalPlayerId { get; private set; }
@@ -206,6 +212,14 @@ namespace GtaMp.Shared
 
                     case PacketType.WorldState:
                         HandleWorldState(data);
+                        break;
+
+                    case PacketType.Explosion:
+                        HandleExplosion(data);
+                        break;
+
+                    case PacketType.Chat:
+                        HandleChat(data);
                         break;
 
                     default:
@@ -491,6 +505,80 @@ namespace GtaMp.Shared
             if (handler != null)
             {
                 handler(world);
+            }
+        }
+
+        /// <summary>
+        /// Milestone 8. Say something in chat. Reliable ordered - losing a line is far
+        /// more annoying than it arriving late. No-op when not handshaken or empty.
+        /// </summary>
+        public void SendChat(string message)
+        {
+            if (!IsHandshaken || string.IsNullOrEmpty(message))
+            {
+                return;
+            }
+
+            message = message.Trim();
+            if (message.Length == 0)
+            {
+                return;
+            }
+
+            Send(PacketCodec.EncodeChat(new ChatPacket
+            {
+                PlayerId = LocalPlayerId,
+                Message = message
+            }), PacketDelivery.ReliableOrdered);
+        }
+
+        /// <summary>
+        /// Milestone 8. Broadcast an explosion from this world. Zero damage on replay,
+        /// so the sender's own world remains the only one that actually hurts.
+        /// </summary>
+        public void SendExplosion(byte explosionType, Vec3 position)
+        {
+            if (!IsHandshaken)
+            {
+                return;
+            }
+
+            Send(PacketCodec.EncodeExplosion(new ExplosionPacket
+            {
+                ExplosionType = explosionType,
+                Position = position
+            }), PacketDelivery.ReliableOrdered);
+        }
+
+        private void HandleChat(byte[] data)
+        {
+            ChatPacket chat;
+            if (!PacketCodec.TryDecodeChat(data, out chat))
+            {
+                LogMessage("Malformed chat packet");
+                return;
+            }
+
+            Action<ChatPacket> handler = ChatReceived;
+            if (handler != null)
+            {
+                handler(chat);
+            }
+        }
+
+        private void HandleExplosion(byte[] data)
+        {
+            ExplosionPacket explosion;
+            if (!PacketCodec.TryDecodeExplosion(data, out explosion))
+            {
+                LogMessage("Malformed explosion packet");
+                return;
+            }
+
+            Action<ExplosionPacket> handler = ExplosionReceived;
+            if (handler != null)
+            {
+                handler(explosion);
             }
         }
 

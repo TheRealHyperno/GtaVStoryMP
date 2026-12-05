@@ -162,6 +162,10 @@ namespace GtaMp.Shared
                 case PacketType.WorldState:
                     return HandleWorldState(connection, data);
 
+                case PacketType.Explosion:
+                case PacketType.Chat:
+                    return RelayToOthers(connection, data);
+
                 case PacketType.Ping:
                     return HandlePing(connection, data);
 
@@ -446,6 +450,30 @@ namespace GtaMp.Shared
                 return Empty();
             }
 
+            List<OutboundMessage> messages = new List<OutboundMessage>(_players.Count);
+            foreach (ServerConnection other in _players.Values)
+            {
+                if (other == connection || !other.Handshaken)
+                {
+                    continue;
+                }
+
+                messages.Add(new OutboundMessage(
+                    other.ConnectionId,
+                    data,
+                    PacketDelivery.ReliableOrdered,
+                    false));
+            }
+
+            return messages;
+        }
+
+        /// <summary>
+        /// Milestone 8. Explosions and chat are not addressed to anybody - everybody
+        /// within earshot should see or read them, so they fan out to all peers.
+        /// </summary>
+        private IReadOnlyList<OutboundMessage> RelayToOthers(ServerConnection connection, byte[] data)
+        {
             List<OutboundMessage> messages = new List<OutboundMessage>(_players.Count);
             foreach (ServerConnection other in _players.Values)
             {

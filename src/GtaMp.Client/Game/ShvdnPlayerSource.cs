@@ -65,6 +65,17 @@ namespace GtaMp.Client.Game
                     result.WantedLevel = 0;
                 }
 
+                // Milestone 8: aim pitch, so remote tracers point where we point. Relative
+                // camera pitch is exactly what changes when you aim up or down a slope.
+                try
+                {
+                    result.AimPitch = Function.Call<float>(Hash.GET_GAMEPLAY_CAM_RELATIVE_PITCH);
+                }
+                catch
+                {
+                    result.AimPitch = 0f;
+                }
+
                 bool inVehicle = false;
                 Vehicle vehicle = null;
                 try

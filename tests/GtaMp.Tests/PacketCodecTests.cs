@@ -211,6 +211,56 @@ namespace GtaMp.Tests
         }
 
         [Fact]
+        public void Chat_RoundTrips()
+        {
+            ChatPacket original = new ChatPacket
+            {
+                PlayerId = 9,
+                Message = "get in the car"
+            };
+
+            ChatPacket decoded;
+            Assert.True(PacketCodec.TryDecodeChat(PacketCodec.EncodeChat(original), out decoded));
+            Assert.Equal(original.PlayerId, decoded.PlayerId);
+            Assert.Equal(original.Message, decoded.Message);
+        }
+
+        [Fact]
+        public void Explosion_RoundTrips()
+        {
+            ExplosionPacket original = new ExplosionPacket
+            {
+                ExplosionType = 5,
+                Position = new Vec3(-14.03f, -1439.87f, 31.1f)
+            };
+
+            ExplosionPacket decoded;
+            Assert.True(PacketCodec.TryDecodeExplosion(PacketCodec.EncodeExplosion(original), out decoded));
+            Assert.Equal(original.ExplosionType, decoded.ExplosionType);
+            Assert.InRange(Math.Abs(decoded.Position.X - original.Position.X), 0f, 0.01f);
+            Assert.InRange(Math.Abs(decoded.Position.Y - original.Position.Y), 0f, 0.01f);
+            Assert.InRange(Math.Abs(decoded.Position.Z - original.Position.Z), 0f, 0.01f);
+        }
+
+        [Fact]
+        public void StateUpdate_AimPitch_RoundTrips()
+        {
+            PlayerState original = TestData.State();
+            original.AimPitch = -37.5f;   // aiming down a hill
+
+            StateUpdate decoded;
+            Assert.True(PacketCodec.TryDecodeStateUpdate(
+                PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 8, State = original }), out decoded));
+            Assert.InRange(Math.Abs(decoded.State.AimPitch - original.AimPitch), 0f, 0.01f);
+
+            PlayerState up = TestData.State();
+            up.AimPitch = 62f;
+            Assert.True(PacketCodec.TryDecodeStateUpdate(
+                PacketCodec.EncodeStateUpdate(new StateUpdate { PlayerId = 8, State = up }), out decoded));
+            Assert.InRange(Math.Abs(decoded.State.AimPitch - up.AimPitch), 0f, 0.01f);
+        }
+
+        [Fact]
         public void StateUpdate_WantedLevel_RoundTripsAndClamps()
         {
             PlayerState original = TestData.State();
